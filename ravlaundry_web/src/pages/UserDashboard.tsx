@@ -1,0 +1,295 @@
+import { useState, useEffect } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import {
+  Package,
+  MapPin,
+  Clock,
+  Plus,
+  ChevronRight,
+  CheckCircle2,
+  History,
+  Star,
+  WashingMachine,
+  Navigation,
+  Loader2,
+} from "lucide-react";
+import api from "@/lib/api";
+import { motion } from "framer-motion";
+import { format } from "date-fns";
+import { id } from "date-fns/locale";
+import { Badge } from "@/components/ui/badge";
+
+function formatRp(amount: number): string {
+  return `Rp ${Number(amount).toLocaleString("id-ID")}`;
+}
+
+const STATUS_COLOR: Record<string, string> = {
+  "menunggu pickup": "bg-orange-100 text-orange-600",
+  "dijemput kurir": "bg-blue-100 text-blue-600",
+  "sedang dicuci": "bg-indigo-100 text-indigo-600",
+  "sedang disetrika": "bg-purple-100 text-purple-600",
+  selesai: "bg-emerald-100 text-emerald-600",
+  diantar: "bg-sky-100 text-sky-600",
+  "selesai diterima": "bg-slate-100 text-slate-500",
+};
+
+export default function UserDashboard() {
+  const [orders, setOrders] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [showHistory, setShowHistory] = useState(false);
+  const user = JSON.parse(localStorage.getItem("user") || "null");
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!localStorage.getItem("token")) {
+      navigate("/login");
+      return;
+    }
+    fetchOrders();
+  }, []);
+
+  const fetchOrders = async () => {
+    try {
+      const response = await api.get("/orders");
+      setOrders(response.data);
+    } catch (error) {
+      console.error("Failed to fetch orders", error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const activeOrders = orders.filter((o) => o.status_order !== "selesai diterima");
+  const historyOrders = orders.filter((o) => o.status_order === "selesai diterima");
+  const totalSpent = historyOrders.reduce((acc, o) => acc + Number(o.total_bayar), 0);
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      {/* Welcome Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-slate-200">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-extrabold text-[#0F172A] tracking-tight">
+            Halo, {user?.nama}! 👋
+          </h1>
+          <p className="text-sm text-slate-500 font-medium">Pakaian bersih Anda sedang kami proses.</p>
+        </div>
+        <Link to="/order">
+          <Button className="bg-blue-600 hover:bg-blue-700 h-10 px-5 font-bold shadow-lg shadow-blue-100 rounded-xl">
+            <Plus className="mr-2 w-4 h-4" /> Pesanan Baru
+          </Button>
+        </Link>
+      </div>
+
+      {/* Stats Overview */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {[
+          { label: "Order Aktif", value: activeOrders.length, icon: Package, color: "text-blue-600" },
+          { label: "Selesai", value: historyOrders.length, icon: CheckCircle2, color: "text-emerald-600" },
+          { label: "Total Pengeluaran", value: formatRp(totalSpent), icon: Star, color: "text-purple-600" },
+          { label: "Poin Reward", value: `${historyOrders.length * 50} pts`, icon: Star, color: "text-amber-500" },
+        ].map((stat, i) => (
+          <motion.div
+            key={i}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: i * 0.07 }}
+            className="p-5 rounded-2xl border border-slate-100 bg-white flex flex-col gap-2 shadow-sm"
+          >
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{stat.label}</span>
+            <span className={`text-xl font-black ${stat.color}`}>{stat.value}</span>
+          </motion.div>
+        ))}
+      </div>
+
+      {/* Quick Actions */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {[
+          { label: "Buat Order", icon: Plus, href: "/order", bg: "bg-blue-600 text-white hover:bg-blue-700" },
+          { label: "Laundry Terdekat", icon: Navigation, href: "/laundry-terdekat", bg: "bg-slate-900 text-white hover:bg-slate-800" },
+          { label: "Lacak Pesanan", icon: MapPin, href: "#orders", bg: "bg-white border border-slate-200 text-slate-700 hover:border-blue-300" },
+          { label: "Riwayat", icon: History, href: "#history", bg: "bg-white border border-slate-200 text-slate-700 hover:border-blue-300" },
+        ].map((action, i) => (
+          <Link key={i} to={action.href}>
+            <button className={`w-full p-4 rounded-2xl flex flex-col items-center gap-2 font-bold text-sm transition-all shadow-sm ${action.bg}`}>
+              <action.icon className="w-5 h-5" />
+              {action.label}
+            </button>
+          </Link>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        {/* Active Orders */}
+        <div className="lg:col-span-2 space-y-6" id="orders">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-black text-slate-900 flex items-center">
+              <Clock className="mr-2 w-5 h-5 text-blue-600" /> Order Berjalan
+            </h2>
+            <Badge variant="secondary" className="bg-blue-50 text-blue-700 border-none font-bold">
+              {activeOrders.length} Aktif
+            </Badge>
+          </div>
+
+          {isLoading ? (
+            <div className="flex items-center justify-center h-40">
+              <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+            </div>
+          ) : activeOrders.length > 0 ? (
+            <div className="space-y-4">
+              {activeOrders.map((order) => (
+                <motion.div
+                  key={order.id_order}
+                  initial={{ opacity: 0, x: -10 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm hover:border-blue-200 transition-all group"
+                >
+                  <div className="flex flex-col md:flex-row justify-between gap-4">
+                    <div className="flex items-start space-x-4">
+                      <div className={`p-3 rounded-2xl ${STATUS_COLOR[order.status_order] || "bg-slate-100 text-slate-400"}`}>
+                        <Package className="w-6 h-6" />
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex items-center space-x-2 flex-wrap gap-1">
+                          <span className="text-xs font-bold text-slate-400 font-mono">#{order.kode_order}</span>
+                          <Badge className={`${STATUS_COLOR[order.status_order]} border-none font-bold uppercase text-[10px]`}>
+                            {order.status_order}
+                          </Badge>
+                        </div>
+                        <h3 className="text-lg font-black text-slate-900">{order.layanan?.nama_layanan}</h3>
+                        <div className="flex items-center gap-3 text-sm text-slate-500 font-medium flex-wrap">
+                          <span className="flex items-center">
+                            <MapPin className="mr-1 w-3 h-3" />
+                            {order.alamat_pickup?.substring(0, 25)}...
+                          </span>
+                          <span className="flex items-center">
+                            <Clock className="mr-1 w-3 h-3" />
+                            {format(new Date(order.tanggal_pickup), "dd MMM yyyy", { locale: id })}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-row md:flex-col justify-between items-end gap-2">
+                      <div className="text-right">
+                        <p className="text-sm font-bold text-slate-400 capitalize">Total Bayar</p>
+                        <p className="text-xl font-black text-blue-600">{formatRp(order.total_bayar)}</p>
+                      </div>
+                      <Link to={`/tracking/${order.kode_order}`}>
+                        <Button variant="ghost" size="sm" className="text-blue-600 font-bold hover:bg-blue-50 group-hover:px-4 transition-all">
+                          Track <ChevronRight className="ml-1 w-4 h-4" />
+                        </Button>
+                      </Link>
+                    </div>
+                  </div>
+                </motion.div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-center py-20 bg-white rounded-[40px] border border-dashed border-slate-200">
+              <div className="mx-auto w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mb-4">
+                <WashingMachine className="w-10 h-10 text-slate-200" />
+              </div>
+              <h3 className="text-xl font-bold text-slate-900">Belum ada order aktif</h3>
+              <p className="text-slate-500 max-w-xs mx-auto mt-2 text-sm">Cucian menumpuk? Yuk buat order laundry sekarang!</p>
+              <Link to="/order" className="mt-6 block">
+                <Button variant="outline" className="border-blue-200 text-blue-600 font-bold hover:bg-blue-50">
+                  Order Sekarang
+                </Button>
+              </Link>
+            </div>
+          )}
+        </div>
+
+        {/* Sidebar */}
+        <div className="space-y-6">
+          {/* Promo Card */}
+          <div className="bg-slate-900 rounded-[32px] p-8 text-white relative overflow-hidden group">
+            <div className="absolute -top-10 -right-10 w-40 h-40 bg-blue-600 rounded-full blur-3xl opacity-30 group-hover:scale-150 transition-transform duration-700" />
+            <div className="relative z-10 space-y-5">
+              <div className="inline-block px-3 py-1 bg-white/10 rounded-full text-xs font-bold uppercase tracking-widest text-blue-400">
+                Limited Promo
+              </div>
+              <h3 className="text-xl font-black tracking-tight leading-tight">
+                Diskon 30% Untuk Order Anda Berikutnya!
+              </h3>
+              <p className="text-slate-400 text-xs leading-relaxed font-medium">
+                Gunakan kode{" "}
+                <span className="text-white font-mono font-bold bg-white/10 px-2 py-0.5 rounded select-all">
+                  SUMMER30
+                </span>{" "}
+                untuk order min. 5kg.
+              </p>
+              <Button className="w-full bg-blue-600 hover:bg-blue-700 text-white font-black py-5">
+                Klaim Promo
+              </Button>
+            </div>
+          </div>
+
+          {/* Laundry Terdekat shortcut */}
+          <Link to="/laundry-terdekat">
+            <div className="bg-white border border-slate-100 rounded-3xl p-6 flex items-center gap-4 hover:border-blue-200 hover:shadow-md transition-all group cursor-pointer shadow-sm">
+              <div className="p-3 bg-blue-50 rounded-2xl group-hover:bg-blue-600 transition-colors">
+                <Navigation className="w-6 h-6 text-blue-600 group-hover:text-white transition-colors" />
+              </div>
+              <div className="flex-1">
+                <p className="font-black text-slate-900">Laundry Terdekat</p>
+                <p className="text-xs text-slate-500 font-medium">Temukan mitra laundry di sekitar Anda</p>
+              </div>
+              <ChevronRight className="w-5 h-5 text-slate-300 group-hover:text-blue-600 transition-colors" />
+            </div>
+          </Link>
+        </div>
+      </div>
+
+      {/* Transaction History */}
+      <div id="history" className="space-y-4 pt-4 border-t border-slate-100">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xl font-black text-slate-900 flex items-center">
+            <History className="mr-2 w-5 h-5 text-slate-400" /> Riwayat Transaksi
+          </h2>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setShowHistory((v) => !v)}
+            className="text-blue-600 font-bold"
+          >
+            {showHistory ? "Sembunyikan" : `Tampilkan (${historyOrders.length})`}
+          </Button>
+        </div>
+
+        {showHistory && (
+          historyOrders.length === 0 ? (
+            <p className="text-slate-400 text-sm font-medium py-6 text-center">Belum ada riwayat transaksi.</p>
+          ) : (
+            <div className="space-y-3">
+              {historyOrders.map((order) => (
+                <motion.div
+                  key={order.id_order}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  className="bg-white p-5 rounded-2xl border border-slate-100 flex justify-between items-center shadow-sm"
+                >
+                  <div className="flex items-center gap-4">
+                    <div className="p-2 bg-emerald-50 rounded-xl">
+                      <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+                    </div>
+                    <div>
+                      <p className="font-bold text-slate-900">{order.layanan?.nama_layanan}</p>
+                      <p className="text-xs text-slate-400 font-medium">
+                        #{order.kode_order} · {format(new Date(order.created_at), "dd MMM yyyy", { locale: id })}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-black text-slate-900">{formatRp(order.total_bayar)}</p>
+                    <Badge className="bg-emerald-100 text-emerald-700 border-none font-bold text-[10px]">Selesai</Badge>
+                  </div>
+                </motion.div>
+              ))}
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  );
+}
