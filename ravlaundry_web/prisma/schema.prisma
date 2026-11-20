@@ -17,16 +17,19 @@ model User {
   password     String
   foto_profil  String?
   role         String    @default("USER")
+  status_aktif Boolean   @default(true)
   created_at   DateTime  @default(now())
   orders       Order[]
   notifikasi   Notifikasi[]
   ulasan       Ulasan[]
+  mitra        MitraLaundry?
 
   @@map("users")
 }
 
 model Layanan {
   id_layanan    Int       @id @default(autoincrement())
+  id_mitra      Int?
   nama_layanan  String
   deskripsi     String
   harga_per_kg  Float
@@ -34,32 +37,43 @@ model Layanan {
   foto_layanan  String?
   orders        Order[]
 
+  mitra         MitraLaundry? @relation(fields: [id_mitra], references: [id])
+
   @@map("layanan")
 }
 
 model Order {
-  id_order         Int        @id @default(autoincrement())
-  id_user          Int
-  id_layanan       Int
-  id_kurir         Int?
-  kode_order       String     @unique
-  berat_kg         Float      @default(0)
-  subtotal         Float      @default(0)
-  ongkir           Float      @default(0)
-  total_bayar      Float      @default(0)
-  alamat_pickup    String
-  alamat_delivery  String
-  tanggal_pickup   DateTime   @db.Date
-  jam_pickup       String
-  catatan          String?
-  status_order     String     @default("menunggu pickup")
-  created_at       DateTime   @default(now())
+  id_order           Int        @id @default(autoincrement())
+  id_user            Int
+  id_mitra           Int?
+  id_layanan         Int
+  id_kurir           Int?
+  kode_order         String     @unique
+  berat_kg           Float      @default(0)
+  subtotal           Float      @default(0)
+  ongkir             Float      @default(0)
+  kode_promo         String?
+  diskon             Float      @default(0)
+  total_bayar        Float      @default(0)
+  alamat_pickup      String
+  alamat_delivery    String
+  pickup_latitude    Float      @default(0)
+  pickup_longitude   Float      @default(0)
+  delivery_latitude  Float      @default(0)
+  delivery_longitude Float      @default(0)
+  tanggal_pickup     DateTime
+  jam_pickup         String
+  catatan            String?
+  metode_pembayaran  String     @default("BAYAR DI TEMPAT")
+  status_order       String     @default("menunggu konfirmasi merchant")
+  created_at         DateTime   @default(now())
 
-  user             User       @relation(fields: [id_user], references: [id_user])
-  layanan          Layanan    @relation(fields: [id_layanan], references: [id_layanan])
-  pembayaran       Pembayaran?
-  tracking         Tracking[]
-  ulasan           Ulasan[]
+  user               User       @relation(fields: [id_user], references: [id_user])
+  layanan            Layanan    @relation(fields: [id_layanan], references: [id_layanan])
+  mitra              MitraLaundry? @relation(fields: [id_mitra], references: [id])
+  pembayaran         Pembayaran?
+  tracking           Tracking[]
+  ulasan             Ulasan[]
 
   @@map("orders")
 }
@@ -104,42 +118,55 @@ model Notifikasi {
 }
 
 model Promo {
-  id_promo          Int       @id @default(autoincrement())
-  kode_promo        String    @unique
-  diskon            Float
-  tanggal_mulai     DateTime
-  tanggal_berakhir  DateTime
-  status_promo      Boolean   @default(true)
+  id_promo             Int       @id @default(autoincrement())
+  kode_promo           String    @unique
+  tipe_diskon          String    @default("nominal")
+  diskon               Float
+  max_diskon           Float?
+  khusus_pengguna_baru Boolean   @default(false)
+  id_layanan_khusus    Int?
+  kategori_jarak       String?
+  tanggal_mulai        DateTime
+  tanggal_berakhir     DateTime
+  status_promo         Boolean   @default(true)
 
   @@map("promos")
 }
 
-// Kurir Lokasi (Maps Realtime)
 model KurirLokasi {
-  id          Int       @id @default(autoincrement())
-  id_kurir    Int       @unique
-  latitude    Float
-  longitude   Float
-  id_order    Int?
-  updated_at  DateTime  @default(now()) @updatedAt
+  id         Int       @id @default(autoincrement())
+  id_kurir   Int       @unique
+  latitude   Float
+  longitude  Float
+  id_order   Int?
+  updated_at DateTime  @default(now()) @updatedAt
 
   @@map("courier_locations")
 }
 
-// Mitra Laundry (Location Based Service)
 model MitraLaundry {
-  id            Int     @id @default(autoincrement())
-  nama_laundry  String
-  alamat        String
-  latitude      Float
-  longitude     Float
-  harga_per_kg  Float
-  status_aktif  Boolean @default(true)
+  id                Int       @id @default(autoincrement())
+  id_user           Int?      @unique
+  nama_laundry      String
+  alamat            String
+  latitude          Float
+  longitude         Float
+  harga_per_kg      Float
+  status_aktif      Boolean   @default(true)
+  status_verifikasi Boolean   @default(false)
+  jam_operasional   String?
+  deskripsi         String?
+  foto_laundry      String?
+  created_at        DateTime  @default(now())
+  updated_at        DateTime  @default(now()) @updatedAt
+
+  user              User?     @relation(fields: [id_user], references: [id_user])
+  layanan           Layanan[]
+  orders            Order[]
 
   @@map("laundries")
 }
 
-// Ulasan (Reviews)
 model Ulasan {
   id_ulasan      Int       @id @default(autoincrement())
   id_user        Int

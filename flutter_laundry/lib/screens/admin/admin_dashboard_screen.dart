@@ -34,7 +34,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     context.read<OrderProvider>().fetchOrders();
     setState(() => _isLoadingStats = true);
     try {
-      final stats = await ApiService.getAdminRevenueStats();
+      final stats = await ApiService.getAdminStats();
       if (mounted) setState(() => _revenueStats = stats);
     } catch (e) {
       // Abaikan error untuk demo
@@ -132,6 +132,42 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           ),
           const SizedBox(width: 8),
         ],
+      ),
+      drawer: Drawer(
+        child: ListView(
+          padding: EdgeInsets.zero,
+          children: [
+            const DrawerHeader(
+              decoration: BoxDecoration(color: AppTheme.primary),
+              child: Text('Admin Menu', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.map),
+              title: const Text('Live Monitoring Map'),
+              onTap: () { context.pop(); context.push('/admin/live-map'); },
+            ),
+            ListTile(
+              leading: const Icon(Icons.people),
+              title: const Text('Manajemen User'),
+              onTap: () { context.pop(); context.push('/admin/users'); },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delivery_dining),
+              title: const Text('Manajemen Kurir'),
+              onTap: () { context.pop(); context.push('/admin/kurirs'); },
+            ),
+            ListTile(
+              leading: const Icon(Icons.storefront),
+              title: const Text('Manajemen Merchant'),
+              onTap: () { context.pop(); context.push('/admin/merchants'); },
+            ),
+            ListTile(
+              leading: const Icon(Icons.list_alt),
+              title: const Text('Semua Pesanan'),
+              onTap: () { context.pop(); context.push('/admin/orders'); },
+            ),
+          ],
+        ),
       ),
       body: RefreshIndicator(
         onRefresh: _refreshData,

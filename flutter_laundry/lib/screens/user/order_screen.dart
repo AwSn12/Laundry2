@@ -8,9 +8,13 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/order_provider.dart';
 import '../../data/models/layanan_model.dart';
+import '../../data/models/mitra_laundry_model.dart';
+import '../../data/services/api_service.dart';
 
 class OrderScreen extends StatefulWidget {
-  const OrderScreen({super.key});
+  final MitraLaundryModel? mitra;
+  final LayananModel? layanan;
+  const OrderScreen({super.key, this.mitra, this.layanan});
 
   @override
   State<OrderScreen> createState() => _OrderScreenState();
@@ -22,23 +26,27 @@ class _OrderScreenState extends State<OrderScreen> {
   final _deliveryCtrl = TextEditingController();
   final _catatanCtrl = TextEditingController();
   final _beratCtrl = TextEditingController();
+  final _promoCtrl = TextEditingController();
 
-  LayananModel? _selectedLayanan;
+  double? _pickupLat;
+  double? _pickupLng;
   DateTime? _selectedDate;
   String _selectedJam = '08:00';
   String _metodePembayaran = 'BAYAR DI TEMPAT';
   bool _isGettingGps = false;
   bool _isSubmitting = false; // ← guard dobel submit
 
-  final List<String> _jamOptions = ['08:00', '09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
+  bool _isCheckingPromo = false;
+  double _diskonPromo = 0;
+  String? _appliedPromo;
+  double _jarakKm = 0;
+  double _ongkir = 0;
 
+  final List<String> _jamOptions = ['08:00', '09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<OrderProvider>().fetchLayanan();
-    });
   }
 
   @override
@@ -47,6 +55,7 @@ class _OrderScreenState extends State<OrderScreen> {
     _deliveryCtrl.dispose();
     _catatanCtrl.dispose();
     _beratCtrl.dispose();
+    _promoCtrl.dispose();
     super.dispose();
   }
 
@@ -85,10 +94,21 @@ class _OrderScreenState extends State<OrderScreen> {
         final address = '${place.street}, ${place.subLocality}, ${place.locality}, ${place.subAdministrativeArea}, ${place.postalCode}';
         
         setState(() {
+          _pickupLat = position.latitude;
+          _pickupLng = position.longitude;
           _pickupCtrl.text = address;
           // Opsional: otomatis copy ke delivery
           if (_deliveryCtrl.text.isEmpty) {
             _deliveryCtrl.text = address;
+          }
+          
+          if (widget.mitra != null) {
+            final distanceInMeters = Geolocator.distanceBetween(
+              position.latitude, position.longitude,
+              widget.mitra!.latitude, widget.mitra!.longitude,
+            );
+            _jarakKm = distanceInMeters / 1000;
+            _ongkir = _jarakKm * 5000;
           }
         });
         
@@ -124,11 +144,47 @@ class _OrderScreenState extends State<OrderScreen> {
     if (picked != null) setState(() => _selectedDate = picked);
   }
 
+  Future<void> _checkPromo() async {
+    final kode = _promoCtrl.text.trim();
+    if (kode.isEmpty) return;
+    if (widget.layanan == null) return;
+    
+    final beratStr = _beratCtrl.text.trim();
+    if (beratStr.isEmpty) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Isi berat cucian dulu')));
+      return;
+    }
+    final berat = double.tryParse(beratStr) ?? 0;
+    final subtotal = berat * widget.layanan!.hargaPerKg;
+
+    setState(() => _isCheckingPromo = true);
+    try {
+      final res = await ApiService.checkPromo(kode, subtotal, _jarakKm, widget.layanan!.idLayanan);
+      setState(() {
+        _diskonPromo = (res['diskon_diterapkan'] as num).toDouble();
+        _appliedPromo = kode;
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('🎉 Promo berhasil diterapkan!'), backgroundColor: AppTheme.success, behavior: SnackBarBehavior.floating));
+      }
+    } catch (e) {
+      setState(() {
+        _diskonPromo = 0;
+        _appliedPromo = null;
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Kode promo tidak valid atau kadaluarsa'), backgroundColor: AppTheme.error, behavior: SnackBarBehavior.floating));
+      }
+    } finally {
+      if (mounted) setState(() => _isCheckingPromo = false);
+    }
+  }
+
   Future<void> _submit() async {
     if (_isSubmitting) return; // ← blok jika sedang proses
     if (!_formKey.currentState!.validate()) return;
-    if (_selectedLayanan == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pilih layanan terlebih dahulu'), backgroundColor: AppTheme.error, behavior: SnackBarBehavior.floating));
+    if (widget.layanan == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Layanan tidak valid'), backgroundColor: AppTheme.error, behavior: SnackBarBehavior.floating));
       return;
     }
     if (_selectedDate == null) {
@@ -139,20 +195,27 @@ class _OrderScreenState extends State<OrderScreen> {
     // Langsung disable tombol sebelum request
     setState(() => _isSubmitting = true);
 
-    final ok = await context.read<OrderProvider>().createOrder(
-      idLayanan: _selectedLayanan!.idLayanan,
+    final kodeOrder = await context.read<OrderProvider>().createOrder(
+      idLayanan: widget.layanan!.idLayanan,
+      idMitra: widget.mitra?.id,
       beratKg: double.parse(_beratCtrl.text),
       alamatPickup: _pickupCtrl.text.trim(),
       alamatDelivery: _deliveryCtrl.text.trim(),
       tanggalPickup: _selectedDate!.toIso8601String(),
       jamPickup: _selectedJam,
+      pickupLatitude: _pickupLat,
+      pickupLongitude: _pickupLng,
+      deliveryLatitude: _pickupLat,
+      deliveryLongitude: _pickupLng,
       catatan: _catatanCtrl.text.trim().isEmpty ? null : _catatanCtrl.text.trim(),
       metodePembayaran: _metodePembayaran,
+      kodePromo: _appliedPromo,
     );
 
     if (!mounted) return;
 
-    if (ok) {
+    if (kodeOrder != null) {
+      setState(() => _isSubmitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('🎉 Pesanan berhasil dibuat!'),
@@ -160,7 +223,15 @@ class _OrderScreenState extends State<OrderScreen> {
           behavior: SnackBarBehavior.floating,
         ),
       );
-      context.go('/dashboard'); // redirect dan tidak bisa kembali ke form
+      
+      if (_metodePembayaran != 'BAYAR DI TEMPAT') {
+        context.push('/payment', extra: {
+          'kodeOrder': kodeOrder,
+          'metodeAwal': _metodePembayaran,
+        });
+      } else {
+        context.go('/tracking/$kodeOrder');
+      }
     } else {
       // Jika gagal, aktifkan tombol kembali
       setState(() => _isSubmitting = false);
@@ -173,7 +244,6 @@ class _OrderScreenState extends State<OrderScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final orders = context.watch<OrderProvider>();
 
     return Scaffold(
       backgroundColor: AppTheme.bgLight,
@@ -181,7 +251,14 @@ class _OrderScreenState extends State<OrderScreen> {
         backgroundColor: Colors.white,
         elevation: 0,
         leading: IconButton(icon: const Icon(Icons.arrow_back_ios, size: 18, color: AppTheme.textDark), onPressed: () => context.pop()),
-        title: Text('Buat Pesanan Baru', style: GoogleFonts.inter(fontWeight: FontWeight.w900, color: AppTheme.textDark)),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Buat Pesanan Baru', style: GoogleFonts.inter(fontWeight: FontWeight.w900, color: AppTheme.textDark, fontSize: 16)),
+            if (widget.mitra != null)
+              Text(widget.mitra!.namaLaundry, style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: AppTheme.primary, fontSize: 12)),
+          ],
+        ),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
@@ -190,17 +267,13 @@ class _OrderScreenState extends State<OrderScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Step 1: Pilih Layanan
-              _sectionHeader('1', 'PILIH LAYANAN'),
+              // Step 1: Layanan Dipilih
+              _sectionHeader('1', 'LAYANAN DIPILIH'),
               const SizedBox(height: 12),
-              if (orders.layanan.isEmpty)
-                const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator(color: AppTheme.primary)))
+              if (widget.layanan != null)
+                _LayananCard(layanan: widget.layanan!, isSelected: true, onTap: () {})
               else
-                ...orders.layanan.map((l) => _LayananCard(
-                  layanan: l,
-                  isSelected: _selectedLayanan?.idLayanan == l.idLayanan,
-                  onTap: () => setState(() => _selectedLayanan = l),
-                )),
+                const Center(child: Text('Layanan tidak valid', style: TextStyle(color: Colors.red))),
 
               const SizedBox(height: 24),
 
@@ -319,6 +392,38 @@ class _OrderScreenState extends State<OrderScreen> {
                 decoration: const InputDecoration(labelText: 'CATATAN (OPSIONAL)', hintText: 'Mis: ada noda merah di kemeja, jangan dicampur...'),
               ),
               const SizedBox(height: 12),
+              // Promo Section
+              Text('KODE PROMO / KUPON', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w800, color: AppTheme.textMid, letterSpacing: 1.5)),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _promoCtrl,
+                      decoration: const InputDecoration(hintText: 'Masukkan kode promo (mis. RAV10)', prefixIcon: Icon(Icons.local_offer_outlined, color: AppTheme.primary)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _isCheckingPromo ? null : _checkPromo,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.primary,
+                      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: _isCheckingPromo
+                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                        : Text('Terapkan', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+              if (_appliedPromo != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8.0, bottom: 8.0),
+                  child: Text('✅ Promo $_appliedPromo diterapkan! (Diskon Rp ${NumberFormat('#,###').format(_diskonPromo)})', style: GoogleFonts.inter(fontSize: 12, color: AppTheme.success, fontWeight: FontWeight.w700)),
+                ),
+              const SizedBox(height: 16),
+
               // Payment
               ...['BAYAR DI TEMPAT', 'TRANSFER BANK', 'DOMPET DIGITAL'].map((method) {
                 final selected = method == _metodePembayaran;
@@ -346,11 +451,13 @@ class _OrderScreenState extends State<OrderScreen> {
               const SizedBox(height: 32),
 
               // Summary
-              if (_selectedLayanan != null)
+              if (widget.layanan != null)
                 Builder(
                   builder: (context) {
                     final berat = double.tryParse(_beratCtrl.text) ?? 0.0;
-                    final subtotal = _selectedLayanan!.hargaPerKg * berat;
+                    final subtotal = widget.layanan!.hargaPerKg * berat;
+                    double totalBayar = subtotal + _ongkir - _diskonPromo;
+                    if (totalBayar < 0) totalBayar = 0;
                     return Container(
                       padding: const EdgeInsets.all(20),
                       decoration: BoxDecoration(
@@ -366,8 +473,8 @@ class _OrderScreenState extends State<OrderScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(_selectedLayanan!.namaLayanan, style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: AppTheme.textDark)),
-                              Text('Rp ${NumberFormat('#,###').format(_selectedLayanan!.hargaPerKg)}/kg', style: GoogleFonts.inter(fontWeight: FontWeight.w800, color: AppTheme.primary)),
+                              Text(widget.layanan!.namaLayanan, style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: AppTheme.textDark)),
+                              Text('Rp ${NumberFormat('#,###').format(widget.layanan!.hargaPerKg)}/kg', style: GoogleFonts.inter(fontWeight: FontWeight.w800, color: AppTheme.primary)),
                             ],
                           ),
                           const SizedBox(height: 8),
@@ -378,8 +485,39 @@ class _OrderScreenState extends State<OrderScreen> {
                               Text('Rp ${NumberFormat('#,###').format(subtotal)}', style: GoogleFonts.inter(fontWeight: FontWeight.w900, color: AppTheme.textDark, fontSize: 15)),
                             ],
                           ),
+                          if (_ongkir > 0) ...[
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text('Ongkir (${_jarakKm.toStringAsFixed(1)} km)', style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: AppTheme.textMid, fontSize: 13)),
+                                Text('Rp ${NumberFormat('#,###').format(_ongkir)}', style: GoogleFonts.inter(fontWeight: FontWeight.w900, color: AppTheme.textDark, fontSize: 15)),
+                              ],
+                            ),
+                          ],
+                          if (_diskonPromo > 0) ...[
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text('Diskon ($_appliedPromo)', style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: AppTheme.success, fontSize: 13)),
+                                Text('-Rp ${NumberFormat('#,###').format(_diskonPromo)}', style: GoogleFonts.inter(fontWeight: FontWeight.w900, color: AppTheme.success, fontSize: 15)),
+                              ],
+                            ),
+                          ],
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 8),
+                            child: Divider(color: AppTheme.border),
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('Total Bayar', style: GoogleFonts.inter(fontWeight: FontWeight.w800, color: AppTheme.textDark, fontSize: 15)),
+                              Text('Rp ${NumberFormat('#,###').format(totalBayar)}', style: GoogleFonts.inter(fontWeight: FontWeight.w900, color: AppTheme.primary, fontSize: 18)),
+                            ],
+                          ),
                           const SizedBox(height: 4),
-                          Text('Estimasi: ${_selectedLayanan!.estimasiHari} hari', style: GoogleFonts.inter(fontSize: 12, color: AppTheme.textMid)),
+                          Text('Estimasi: ${widget.layanan!.estimasiHari} hari', style: GoogleFonts.inter(fontSize: 12, color: AppTheme.textMid)),
                         ],
                       ),
                     );

@@ -52,6 +52,33 @@ async function main() {
     },
   });
 
+  // Merchant
+  const hashedMerchantPassword = await bcrypt.hash("merchant123", 10);
+  await prisma.user.create({
+    data: {
+      nama: "Bapak Merchant",
+      email: "merchant@laundryku.com",
+      no_telp: "081122223333",
+      alamat: "Jl. Pemilik Laundry No. 1",
+      username: "merchant",
+      password: hashedMerchantPassword,
+      role: "MERCHANT",
+      mitra: {
+        create: {
+          nama_laundry: "Laundry Berkah Bersama",
+          alamat: "Jl. Pemilik Laundry No. 1, Bekasi",
+          latitude: -6.2804,
+          longitude: 107.1623,
+          harga_per_kg: 8000,
+          status_aktif: true,
+          status_verifikasi: true,
+          jam_operasional: "08:00 - 20:00",
+          deskripsi: "Laundry murah dan wangi"
+        }
+      }
+    },
+  });
+
   // Services
   const services = [
     {

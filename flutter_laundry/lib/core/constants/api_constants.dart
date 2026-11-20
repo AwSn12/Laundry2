@@ -1,12 +1,9 @@
-// --- PILIH SALAH SATU BASE URL BERIKUT ---
-// 1. Untuk Emulator Android
-// const String baseUrl = 'http://10.0.2.2:3000';
+// --- BASE URL ---
+// 1. (LOKAL) Untuk HP Fisik pakai WiFi yang sama dengan laptop:
+const String baseUrl = 'http://10.122.54.146:3000'; 
 
-// 2. Untuk Web atau Desktop
-// const String baseUrl = 'http://localhost:3000';
-
-// 3. Untuk HP Fisik / Real Device (Satu jaringan WiFi, ganti dengan IP Laptop/Komputer Anda)
-const String baseUrl = 'http://192.168.100.4:3000'; 
+// 2. (ONLINE / VERCEL) Buka komen di bawah kalau mau pakai versi online:
+// const String baseUrl = 'https://laundry2-kappa.vercel.app'; 
 // ------------------------------------------
 
 class ApiEndpoints {
@@ -21,6 +18,10 @@ class ApiEndpoints {
   static const String orders = '/api/orders';
   static String orderStatus(int id) => '/api/orders/$id/status';
 
+  // PROMO
+  static String checkPromo(String kode, double subtotal, double jarak, int idLayanan) => 
+    '/api/promo/check?kode=$kode&subtotal=$subtotal&jarak=$jarak&id_layanan=$idLayanan';
+
   // TRACKING
   static String tracking(String kode) => '/api/tracking/$kode';
 
@@ -33,6 +34,24 @@ class ApiEndpoints {
   static const String mitraLaundry = '/api/laundry-mitra';
   static String mitraLaundryById(int id) => '/api/laundry-mitra/$id';
 
-  // STATISTIK ADMIN
-  static const String adminRevenueStats = '/api/admin/stats/revenue';
+  // STATISTIK ADMIN & MANAJEMEN
+  static const String adminRevenueStats = '/api/admin/stats';
+  static const String adminLiveMap = '/api/admin/live-map';
+  static const String adminUsers = '/api/admin/users';
+  static String adminUserStatus(int id) => '/api/admin/users/$id/status';
+  static const String adminKurirs = '/api/admin/kurirs';
+  static String adminKurirStatus(int id) => '/api/admin/kurirs/$id/status';
+  static const String adminMerchants = '/api/admin/merchants';
+  static String adminMerchantStatus(int id) => '/api/admin/merchants/$id/status';
+  static String adminMerchantVerify(int id) => '/api/admin/merchants/$id/verify';
+  static const String adminOrders = '/api/admin/orders';
+
+  // MERCHANT
+  static const String merchantRegister = '/api/merchant/register';
+  static const String merchantLayanan = '/api/merchant/layanan';
+  static String merchantLayananById(int id) => '/api/merchant/layanan/$id';
+  static const String merchantProfile = '/api/merchant/profile';
+  static const String merchantStats = '/api/merchant/stats';
+  static const String merchantOrders = '/api/merchant/orders';
+  static String merchantOrderStatus(int id) => '/api/merchant/orders/$id/status';
 }

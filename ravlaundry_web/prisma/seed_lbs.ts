@@ -16,6 +16,7 @@ async function main() {
       longitude: 107.1480,
       harga_per_kg: 6000,
       status_aktif: true,
+      status_verifikasi: true,
     },
     {
       nama_laundry: "Laundry Kilat Jababeka",
@@ -24,6 +25,7 @@ async function main() {
       longitude: 107.1623,
       harga_per_kg: 8000,
       status_aktif: true,
+      status_verifikasi: true,
     },
     {
       nama_laundry: "Laundry Express Delta Mas",
@@ -32,6 +34,7 @@ async function main() {
       longitude: 107.1532,
       harga_per_kg: 10000,
       status_aktif: true,
+      status_verifikasi: true,
     },
     {
       nama_laundry: "Laundry Bersih Cikarang Baru",
@@ -40,6 +43,7 @@ async function main() {
       longitude: 107.1348,
       harga_per_kg: 7000,
       status_aktif: true,
+      status_verifikasi: true,
     },
     {
       nama_laundry: "Laundry Segar Grand Cikarang",
@@ -48,6 +52,7 @@ async function main() {
       longitude: 107.1680,
       harga_per_kg: 7500,
       status_aktif: true,
+      status_verifikasi: true,
     },
     {
       nama_laundry: "Laundry Wangi Lippo Cikarang",
@@ -56,6 +61,7 @@ async function main() {
       longitude: 107.1390,
       harga_per_kg: 9000,
       status_aktif: true,
+      status_verifikasi: true,
     },
     {
       nama_laundry: "Laundry Cepat Hyundai",
@@ -64,6 +70,7 @@ async function main() {
       longitude: 107.1800,
       harga_per_kg: 8500,
       status_aktif: true,
+      status_verifikasi: true,
     },
     {
       nama_laundry: "Laundry Murah Cikarang Pusat",
@@ -72,6 +79,7 @@ async function main() {
       longitude: 107.1555,
       harga_per_kg: 5500,
       status_aktif: true,
+      status_verifikasi: true,
     },
     {
       nama_laundry: "Laundry Premium Galaxy",
@@ -80,6 +88,7 @@ async function main() {
       longitude: 107.1450,
       harga_per_kg: 12000,
       status_aktif: true,
+      status_verifikasi: true,
     },
     {
       nama_laundry: "Laundry Nusa Cikarang Selatan",
@@ -88,6 +97,7 @@ async function main() {
       longitude: 107.1290,
       harga_per_kg: 6500,
       status_aktif: false, // non-aktif untuk demo
+      status_verifikasi: true,
     },
   ];
 

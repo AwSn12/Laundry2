@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: ravlaundry-api
+    runtime: node
+    region: singapore
+    plan: free
+    rootDir: ravlaundry_web
+    buildCommand: npm install && npx prisma generate
+    startCommand: npx tsx server.ts
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: PORT
+        value: 3000
+      - key: NODE_ENV
+        value: production

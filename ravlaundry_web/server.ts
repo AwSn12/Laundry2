@@ -32,6 +32,7 @@ function formatOrder(order: any) {
     id_user: order.id_user,
     id_layanan: order.id_layanan,
     id_kurir: order.id_kurir,
+    id_mitra: order.id_mitra,
     kode_order: order.kode_order,
     berat_kg: Number(order.berat_kg),
     subtotal: Number(order.subtotal),
@@ -39,9 +40,14 @@ function formatOrder(order: any) {
     total_bayar: Number(order.total_bayar),
     alamat_pickup: order.alamat_pickup,
     alamat_delivery: order.alamat_delivery,
+    pickup_latitude: order.pickup_latitude,
+    pickup_longitude: order.pickup_longitude,
+    delivery_latitude: order.delivery_latitude,
+    delivery_longitude: order.delivery_longitude,
     tanggal_pickup: order.tanggal_pickup,
     jam_pickup: order.jam_pickup,
     catatan: order.catatan,
+    metode_pembayaran: order.metode_pembayaran,
     status_order: order.status_order,
     created_at: order.created_at,
     user: order.user
@@ -61,6 +67,15 @@ function formatOrder(order: any) {
           harga_per_kg: Number(order.layanan.harga_per_kg),
           estimasi_hari: order.layanan.estimasi_hari,
           foto_layanan: order.layanan.foto_layanan,
+        }
+      : null,
+    mitra: order.mitra
+      ? {
+          id: order.mitra.id,
+          nama_laundry: order.mitra.nama_laundry,
+          latitude: order.mitra.latitude,
+          longitude: order.mitra.longitude,
+          alamat: order.mitra.alamat,
         }
       : null,
     tracking: (order.tracking || []).map((t: any) => ({
@@ -145,6 +160,55 @@ async function startServer() {
   app.post("/api/auth/register", registerHandler);
   app.post("/api/register", registerHandler);
 
+  // POST /api/merchant/register
+  app.post("/api/merchant/register", async (req: any, res: any) => {
+    try {
+      const { nama, email, no_telp, alamat, username, password, nama_laundry, latitude, longitude } = req.body;
+      if (!nama || !email || !username || !password || !nama_laundry) {
+        return res.status(400).json({ error: "Data wajib tidak lengkap." });
+      }
+      const existing = await prisma.user.findFirst({
+        where: { OR: [{ email }, { username }] },
+      });
+      if (existing) {
+        return res.status(400).json({ error: "Email atau username sudah terdaftar." });
+      }
+      const hashedPassword = await bcrypt.hash(password, 10);
+      const user = await prisma.user.create({
+        data: {
+          nama, email, no_telp: no_telp || "", alamat: alamat || "",
+          username, password: hashedPassword, role: "MERCHANT",
+        },
+      });
+      const mitra = await (prisma as any).mitraLaundry.create({
+        data: {
+          id_user: user.id_user,
+          nama_laundry,
+          alamat: alamat || "",
+          latitude: latitude ? parseFloat(latitude) : 0.0,
+          longitude: longitude ? parseFloat(longitude) : 0.0,
+          harga_per_kg: 0.0,
+          status_verifikasi: false,
+          status_aktif: false,
+        }
+      });
+
+      const defaultLayanan = [
+        { nama_layanan: "Cuci Reguler", harga_per_kg: 12000, estimasi_hari: 3, id_mitra: mitra.id },
+        { nama_layanan: "Cuci Express", harga_per_kg: 20000, estimasi_hari: 1, id_mitra: mitra.id },
+        { nama_layanan: "Setrika Saja", harga_per_kg: 8000, estimasi_hari: 2, id_mitra: mitra.id },
+        { nama_layanan: "Cuci + Setrika", harga_per_kg: 15000, estimasi_hari: 3, id_mitra: mitra.id },
+        { nama_layanan: "Karpet", harga_per_kg: 15000, estimasi_hari: 4, id_mitra: mitra.id },
+        { nama_layanan: "Selimut", harga_per_kg: 25000, estimasi_hari: 3, id_mitra: mitra.id },
+      ];
+      await (prisma as any).layanan.createMany({ data: defaultLayanan });
+
+      res.json({ message: "Registrasi Merchant berhasil! Menunggu verifikasi admin.", userId: user.id_user });
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
   // POST /api/auth/login
   const loginHandler = async (req: any, res: any) => {
     try {
@@ -156,14 +220,26 @@ async function startServer() {
         where: {
           OR: [{ email: identifier }, { username: identifier }],
         },
+        include: { mitra: true },
       });
       if (!user) return res.status(401).json({ error: "Email/username atau password salah." });
+      if ((user as any).status_aktif === false) return res.status(403).json({ error: "Akun Anda dinonaktifkan oleh Admin." });
       const validPassword = await bcrypt.compare(password, user.password);
       if (!validPassword) return res.status(401).json({ error: "Email/username atau password salah." });
       const token = jwt.sign({ userId: user.id_user, role: user.role }, JWT_SECRET, { expiresIn: "7d" });
       res.json({
         token,
-        user: { id: user.id_user, nama: user.nama, role: user.role, email: user.email },
+        user: { 
+          id: user.id_user, 
+          nama: user.nama, 
+          role: user.role, 
+          email: user.email, 
+          noTelp: user.no_telp, 
+          alamat: user.alamat, 
+          username: user.username, 
+          statusAktif: (user as any).status_aktif,
+          mitra: user.mitra 
+        },
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -180,9 +256,17 @@ async function startServer() {
   // GET /api/layanan
   app.get("/api/layanan", async (req, res) => {
     try {
-      const layanan = await prisma.layanan.findMany({ orderBy: { id_layanan: "asc" } });
-      const mapped = layanan.map((l) => ({
+      const { id_mitra } = req.query;
+      const whereClause = id_mitra ? { id_mitra: Number(id_mitra) } : {};
+      
+      const layanan = await prisma.layanan.findMany({ 
+        where: whereClause,
+        orderBy: { id_layanan: "asc" } 
+      });
+      
+      const mapped = layanan.map((l: any) => ({
         id_layanan: l.id_layanan,
+        id_mitra: l.id_mitra,
         nama_layanan: l.nama_layanan,
         deskripsi: l.deskripsi,
         harga_per_kg: Number(l.harga_per_kg),
@@ -219,9 +303,20 @@ async function startServer() {
       }
 
       if (role === "KURIR") {
-        const kurirStatuses = ["menunggu pickup", "dijemput kurir", "sedang dicuci", "sedang disetrika", "selesai", "diantar"];
+        const kurirStatuses = ["menunggu pickup", "dijemput kurir", "sedang dicuci", "sedang disetrika", "siap dikirim", "dalam pengantaran", "selesai", "selesai diterima", "diantar"];
         const orders = await prisma.order.findMany({
           where: { status_order: { in: kurirStatuses } },
+          include: includeOpts,
+          orderBy: { created_at: "desc" },
+        });
+        return res.json(orders.map(formatOrder));
+      }
+
+      if (role === "MERCHANT") {
+        const userMitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: userId } });
+        if (!userMitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
+        const orders = await prisma.order.findMany({
+          where: { id_mitra: userMitra.id },
           include: includeOpts,
           orderBy: { created_at: "desc" },
         });
@@ -271,10 +366,99 @@ async function startServer() {
     }
   });
 
+  // Fungsi Haversine untuk menghitung jarak antara 2 koordinat (dalam km)
+  function getDistanceFromLatLonInKm(lat1: number, lon1: number, lat2: number, lon2: number) {
+    const R = 6371;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c;
+  }
+
+  // GET /api/promo/check — Cek validitas promo
+  app.get("/api/promo/check", authenticateToken, async (req: any, res) => {
+    try {
+      const { kode, subtotal, id_layanan, jarak } = req.query;
+      if (!kode) return res.status(400).json({ error: "Kode promo diperlukan." });
+
+      const promo = await (prisma as any).promo.findUnique({
+        where: { kode_promo: String(kode).toUpperCase() },
+      });
+
+      if (!promo || !promo.status_promo) {
+        return res.status(404).json({ error: "Kode promo tidak valid atau kadaluarsa." });
+      }
+
+      const now = new Date();
+      if (now < promo.tanggal_mulai || now > promo.tanggal_berakhir) {
+        return res.status(400).json({ error: "Kode promo sudah kadaluarsa." });
+      }
+
+      // Check khusus_pengguna_baru
+      if (promo.khusus_pengguna_baru) {
+        const user = await prisma.user.findUnique({ where: { id_user: req.user.id_user } });
+        if (!user) return res.status(404).json({ error: "User tidak ditemukan." });
+        const accountAgeDays = (now.getTime() - user.created_at.getTime()) / (1000 * 3600 * 24);
+        if (accountAgeDays > 7) {
+          return res.status(400).json({ error: "Promo ini khusus untuk pengguna baru (umur akun < 7 hari)." });
+        }
+      }
+
+      // Check id_layanan_khusus
+      if (promo.id_layanan_khusus && id_layanan) {
+        if (Number(promo.id_layanan_khusus) !== Number(id_layanan)) {
+          return res.status(400).json({ error: "Promo ini tidak berlaku untuk layanan yang dipilih." });
+        }
+      }
+
+      // Check kategori_jarak for ongkir
+      if (promo.tipe_diskon === "ongkir" && promo.kategori_jarak && jarak) {
+        const dist = parseFloat(jarak as string);
+        if (promo.kategori_jarak === "dekat" && dist > 2) {
+          return res.status(400).json({ error: "Kupon ini khusus untuk jarak dekat (<= 2 km)." });
+        } else if (promo.kategori_jarak === "menengah" && (dist <= 2 || dist > 5)) {
+          return res.status(400).json({ error: "Kupon ini khusus untuk jarak menengah (2 - 5 km)." });
+        } else if (promo.kategori_jarak === "jauh" && dist <= 5) {
+          return res.status(400).json({ error: "Kupon ini khusus untuk jarak jauh (> 5 km)." });
+        }
+      }
+
+      // Hitung diskon yang sebenarnya
+      let diskonAkhir = 0;
+      const sub = parseFloat(subtotal as string) || 0;
+      
+      if (promo.tipe_diskon === "persen") {
+        diskonAkhir = (promo.diskon / 100) * sub;
+        if (promo.max_diskon && diskonAkhir > promo.max_diskon) {
+          diskonAkhir = promo.max_diskon;
+        }
+      } else { // "nominal" atau "ongkir"
+        diskonAkhir = promo.diskon;
+        // Jika tipe ongkir, pastikan diskon tidak melebihi ongkir (maksimal sebesar ongkir itu sendiri)
+        if (promo.tipe_diskon === "ongkir" && jarak) {
+           const ongkirAsli = parseFloat(jarak as string) * 5000;
+           if (diskonAkhir > ongkirAsli) diskonAkhir = ongkirAsli;
+        }
+      }
+
+      res.json({
+        ...promo,
+        diskon_diterapkan: diskonAkhir
+      });
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Gagal memverifikasi promo." });
+    }
+  });
+
   // POST /api/orders — Buat order baru
   app.post("/api/orders", authenticateToken, async (req: any, res) => {
     try {
-      const { id_layanan, berat_kg, alamat_pickup, alamat_delivery, tanggal_pickup, jam_pickup, catatan, metode_pembayaran } = req.body;
+      const { id_layanan, berat_kg, alamat_pickup, alamat_delivery, tanggal_pickup, jam_pickup, catatan, metode_pembayaran, id_mitra, pickup_latitude, pickup_longitude, delivery_latitude, delivery_longitude, kode_promo } = req.body;
       if (!id_layanan || !alamat_pickup || !alamat_delivery || !tanggal_pickup || !jam_pickup) {
         return res.status(400).json({ error: "Data order tidak lengkap." });
       }
@@ -284,14 +468,72 @@ async function startServer() {
         return res.status(400).json({ error: "Berat cucian harus lebih dari 0 Kg." });
       }
 
-      const layanan = await prisma.layanan.findUnique({ where: { id_layanan: Number(id_layanan) } });
+      const layanan = await (prisma as any).layanan.findUnique({ where: { id_layanan: Number(id_layanan) } });
       if (!layanan) {
         return res.status(404).json({ error: "Layanan tidak ditemukan." });
       }
 
+      let ongkir = 0;
+      let jarakKm = 0;
+
+      // Hitung Ongkir
+      const idMitra = id_mitra || layanan.id_mitra;
+      if (idMitra && pickup_latitude && pickup_longitude) {
+        const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id: Number(idMitra) } });
+        if (mitra && mitra.latitude && mitra.longitude) {
+          jarakKm = getDistanceFromLatLonInKm(
+            Number(pickup_latitude), Number(pickup_longitude),
+            Number(mitra.latitude), Number(mitra.longitude)
+          );
+          ongkir = jarakKm * 5000;
+        }
+      }
+      
       const subtotal = berat * Number(layanan.harga_per_kg);
-      const ongkir = 0;
-      const total_bayar = subtotal + ongkir;
+
+      let diskon = 0;
+      if (kode_promo) {
+        const promo = await (prisma as any).promo.findUnique({ where: { kode_promo: String(kode_promo).toUpperCase() } });
+        if (promo && promo.status_promo) {
+          const now = new Date();
+          let promoValid = true;
+          
+          if (now < promo.tanggal_mulai || now > promo.tanggal_berakhir) promoValid = false;
+          
+          if (promoValid && promo.khusus_pengguna_baru) {
+             const user = await prisma.user.findUnique({ where: { id_user: req.user.userId } });
+             if (user) {
+               const accountAgeDays = (now.getTime() - user.created_at.getTime()) / (1000 * 3600 * 24);
+               if (accountAgeDays > 7) promoValid = false;
+             } else {
+               promoValid = false;
+             }
+          }
+          
+          if (promoValid && promo.id_layanan_khusus) {
+            if (Number(promo.id_layanan_khusus) !== Number(id_layanan)) promoValid = false;
+          }
+          
+          if (promoValid && promo.tipe_diskon === "ongkir" && promo.kategori_jarak) {
+            if (promo.kategori_jarak === "dekat" && jarakKm > 2) promoValid = false;
+            else if (promo.kategori_jarak === "menengah" && (jarakKm <= 2 || jarakKm > 5)) promoValid = false;
+            else if (promo.kategori_jarak === "jauh" && jarakKm <= 5) promoValid = false;
+          }
+
+          if (promoValid) {
+            if (promo.tipe_diskon === "persen") {
+              diskon = (promo.diskon / 100) * subtotal;
+              if (promo.max_diskon && diskon > promo.max_diskon) diskon = promo.max_diskon;
+            } else {
+              diskon = promo.diskon;
+              if (promo.tipe_diskon === "ongkir" && diskon > ongkir) diskon = ongkir;
+            }
+          }
+        }
+      }
+
+      let total_bayar = subtotal + ongkir - diskon;
+      if (total_bayar < 0) total_bayar = 0;
 
       let kode_order = generateKodeOrder();
       let attempts = 0;
@@ -305,19 +547,27 @@ async function startServer() {
       const order = await prisma.order.create({
         data: {
           id_user: req.user.userId,
+          id_mitra: id_mitra ? Number(id_mitra) : layanan.id_mitra,
           id_layanan: Number(id_layanan),
           kode_order,
           berat_kg: berat,
           subtotal,
           ongkir,
+          kode_promo: diskon > 0 ? String(kode_promo).toUpperCase() : null,
+          diskon,
           total_bayar,
           alamat_pickup,
           alamat_delivery,
+          pickup_latitude: pickup_latitude ? parseFloat(pickup_latitude) : 0,
+          pickup_longitude: pickup_longitude ? parseFloat(pickup_longitude) : 0,
+          delivery_latitude: delivery_latitude ? parseFloat(delivery_latitude) : 0,
+          delivery_longitude: delivery_longitude ? parseFloat(delivery_longitude) : 0,
           tanggal_pickup: new Date(tanggal_pickup),
           jam_pickup,
           catatan: catatan || null,
-          status_order: "menunggu pickup",
-        },
+          metode_pembayaran: metode_pembayaran || "BAYAR DI TEMPAT",
+          status_order: "menunggu konfirmasi merchant",
+        } as any,
         include: { layanan: true, tracking: true, user: true, pembayaran: true },
       });
 
@@ -334,7 +584,7 @@ async function startServer() {
         data: {
           id_order: order.id_order,
           status_tracking: "Order Dibuat",
-          keterangan: "Pesanan Anda telah berhasil dibuat dan sedang menunggu kurir.",
+          keterangan: "Pesanan Anda telah berhasil dibuat dan sedang menunggu konfirmasi merchant.",
         },
       });
 
@@ -351,8 +601,8 @@ async function startServer() {
       const { status_order, keterangan } = req.body;
       const { role } = req.user;
 
-      if (role !== "ADMIN" && role !== "KURIR") {
-        return res.status(403).json({ error: "Hanya Admin atau Kurir yang dapat mengubah status." });
+      if (role !== "ADMIN" && role !== "KURIR" && role !== "MERCHANT") {
+        return res.status(403).json({ error: "Hanya Admin, Kurir, atau Merchant yang dapat mengubah status." });
       }
       if (!status_order) {
         return res.status(400).json({ error: "status_order wajib diisi." });
@@ -563,6 +813,7 @@ async function startServer() {
   app.get("/api/laundry-mitra", async (req, res) => {
     try {
       const mitraList = await (prisma as any).mitraLaundry.findMany({
+        where: { status_verifikasi: true, status_aktif: true },
         orderBy: { id: "asc" },
       });
       const mapped = mitraList.map((m: any) => ({
@@ -573,6 +824,10 @@ async function startServer() {
         longitude: Number(m.longitude),
         harga_per_kg: Number(m.harga_per_kg),
         status_aktif: m.status_aktif,
+        status_verifikasi: m.status_verifikasi,
+        jam_operasional: m.jam_operasional,
+        deskripsi: m.deskripsi,
+        foto_laundry: m.foto_laundry,
       }));
       res.json(mapped);
     } catch (error: any) {
@@ -594,6 +849,136 @@ async function startServer() {
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
+  // MERCHANT ROUTES
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  app.get("/api/merchant/layanan", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "MERCHANT") return res.status(403).json({ error: "Akses ditolak." });
+      const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
+      if (!mitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
+
+      const layanan = await (prisma as any).layanan.findMany({ where: { id_mitra: mitra.id } });
+      res.json(layanan);
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.post("/api/merchant/layanan", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "MERCHANT") return res.status(403).json({ error: "Akses ditolak." });
+      const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
+      if (!mitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
+
+      const { nama_layanan, deskripsi, harga_per_kg, estimasi_hari, foto_layanan } = req.body;
+      const layanan = await (prisma as any).layanan.create({
+        data: {
+          id_mitra: mitra.id,
+          nama_layanan,
+          deskripsi: deskripsi || "",
+          harga_per_kg: Number(harga_per_kg),
+          estimasi_hari: Number(estimasi_hari || 1),
+          foto_layanan,
+        }
+      });
+      res.json(layanan);
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.put("/api/merchant/layanan/:id", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "MERCHANT") return res.status(403).json({ error: "Akses ditolak." });
+      const { id } = req.params;
+      const { nama_layanan, deskripsi, harga_per_kg, estimasi_hari, foto_layanan } = req.body;
+      const layanan = await (prisma as any).layanan.update({
+        where: { id_layanan: Number(id) },
+        data: {
+          nama_layanan,
+          deskripsi,
+          harga_per_kg: Number(harga_per_kg),
+          estimasi_hari: Number(estimasi_hari),
+          foto_layanan,
+        }
+      });
+      res.json(layanan);
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.delete("/api/merchant/layanan/:id", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "MERCHANT") return res.status(403).json({ error: "Akses ditolak." });
+      const { id } = req.params;
+      await (prisma as any).layanan.delete({ where: { id_layanan: Number(id) } });
+      res.json({ message: "Layanan berhasil dihapus" });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.put("/api/merchant/profile", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "MERCHANT") return res.status(403).json({ error: "Akses ditolak." });
+      const { nama_laundry, alamat, latitude, longitude, jam_operasional, deskripsi, foto_laundry } = req.body;
+      const updated = await (prisma as any).mitraLaundry.update({
+        where: { id_user: req.user.userId },
+        data: {
+          nama_laundry,
+          alamat,
+          latitude: Number(latitude),
+          longitude: Number(longitude),
+          jam_operasional,
+          deskripsi,
+          foto_laundry,
+        }
+      });
+      res.json(updated);
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.get("/api/merchant/stats", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "MERCHANT") return res.status(403).json({ error: "Akses ditolak." });
+      const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
+      if (!mitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
+
+      const allOrders = await prisma.order.findMany({
+        where: { id_mitra: mitra.id },
+        select: { status_order: true, total_bayar: true, created_at: true },
+      });
+
+      const totalOrders = allOrders.length;
+      const pending = allOrders.filter((o) => o.status_order === "menunggu pickup").length;
+      const completed = allOrders.filter((o) => ["selesai", "selesai diterima"].includes(o.status_order)).length;
+      const active = totalOrders - pending - completed;
+
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const startOfWeek = new Date(today);
+      startOfWeek.setDate(today.getDate() - today.getDay());
+      const startOfMonth = new Date(today.getFullYear(), now.getMonth(), 1);
+
+      let harian = 0, mingguan = 0, bulanan = 0;
+      for (const order of allOrders.filter((o) => ["selesai", "selesai diterima"].includes(o.status_order))) {
+        const d = new Date(order.created_at);
+        if (d >= today) harian += Number(order.total_bayar);
+        if (d >= startOfWeek) mingguan += Number(order.total_bayar);
+        if (d >= startOfMonth) bulanan += Number(order.total_bayar);
+      }
+
+      const recentOrders = await prisma.order.findMany({
+        where: { id_mitra: mitra.id },
+        include: { user: true, layanan: true },
+        orderBy: { created_at: "desc" },
+        take: 5,
+      });
+
+      res.json({
+        totalOrders, pending, active, completed,
+        revenue: { harian, mingguan, bulanan },
+        mitra,
+        recentOrders: recentOrders.map(formatOrder)
+      });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
   // PROMOS ROUTES
   // ═══════════════════════════════════════════════════════════════════════════
 
@@ -607,6 +992,195 @@ async function startServer() {
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // MERCHANT ORDER ROUTES
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  app.get("/api/merchant/orders", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "MERCHANT") return res.status(403).json({ error: "Akses ditolak." });
+      const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
+      if (!mitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
+
+      const orders = await prisma.order.findMany({
+        where: { id_mitra: mitra.id },
+        include: {
+          user: true,
+          layanan: true,
+          mitra: true,
+          pembayaran: true,
+          tracking: { orderBy: { waktu_update: "desc" } },
+        },
+        orderBy: { created_at: "desc" },
+      });
+      console.log('MERCHANT ID:', mitra.id, 'ORDER COUNT:', orders.length);
+      res.json(orders.map(formatOrder));
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.patch("/api/merchant/orders/:id/status", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "MERCHANT") return res.status(403).json({ error: "Akses ditolak." });
+      const { id } = req.params;
+      const { status, keterangan } = req.body;
+      const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
+      if (!mitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
+
+      const order = await prisma.order.findUnique({ where: { id_order: parseInt(id) } });
+      if (!order || order.id_mitra !== mitra.id) return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+
+      await prisma.order.update({
+        where: { id_order: parseInt(id) },
+        data: { status_order: status },
+      });
+
+      await prisma.tracking.create({
+        data: {
+          id_order: parseInt(id),
+          status_tracking: status,
+          keterangan: keterangan || `Pesanan diubah menjadi: ${status}`,
+        },
+      });
+
+      res.json({ message: "Status pesanan berhasil diperbarui", status });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // ADMIN ROUTES
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  app.get("/api/admin/live-map", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      const kurirs = await (prisma as any).kurirLokasi.findMany({
+        include: { id_order: false } // Assuming we just want location. Wait, need user details.
+      });
+      // Manual join user for kurir since kurirLokasi uses id_kurir which is user.id_user
+      const kurirData = await Promise.all(kurirs.map(async (k: any) => {
+        const u = await prisma.user.findUnique({ where: { id_user: k.id_kurir } });
+        return { ...k, nama: u?.nama, status_aktif: (u as any)?.status_aktif };
+      }));
+
+      const merchants = await (prisma as any).mitraLaundry.findMany({
+        where: { status_aktif: true }
+      });
+      res.json({ kurirs: kurirData, merchants });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.get("/api/admin/users", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      const users = await prisma.user.findMany({ where: { role: "USER" } });
+      res.json(users);
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.patch("/api/admin/users/:id/status", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      const { id } = req.params;
+      const { status_aktif } = req.body;
+      await prisma.user.update({ where: { id_user: parseInt(id) }, data: { status_aktif } as any });
+      res.json({ message: "Status user diperbarui." });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.get("/api/admin/kurirs", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      const kurirs = await prisma.user.findMany({ where: { role: "KURIR" } });
+      res.json(kurirs);
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.patch("/api/admin/kurirs/:id/status", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      const { id } = req.params;
+      const { status_aktif } = req.body;
+      await prisma.user.update({ where: { id_user: parseInt(id) }, data: { status_aktif } as any });
+      res.json({ message: "Status kurir diperbarui." });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.get("/api/admin/merchants", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      const merchants = await (prisma as any).mitraLaundry.findMany({
+        include: { user: { select: { email: true, no_telp: true, status_aktif: true } } }
+      });
+      res.json(merchants);
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.patch("/api/admin/merchants/:id/status", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      const { id } = req.params;
+      const { status_aktif } = req.body;
+      await (prisma as any).mitraLaundry.update({ where: { id: parseInt(id) }, data: { status_aktif } });
+      res.json({ message: "Status merchant diperbarui." });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.patch("/api/admin/merchants/:id/verify", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      const { id } = req.params;
+      const { status_verifikasi } = req.body;
+      await (prisma as any).mitraLaundry.update({ where: { id: parseInt(id) }, data: { status_verifikasi } });
+      res.json({ message: "Verifikasi merchant diperbarui." });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.get("/api/admin/orders", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      const orders = await prisma.order.findMany({
+        include: {
+          user: true,
+          layanan: true,
+          mitra: true,
+          pembayaran: true,
+          tracking: { orderBy: { waktu_update: "desc" } },
+        },
+        orderBy: { created_at: "desc" },
+      });
+      res.json(orders.map(formatOrder));
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.get("/api/admin/stats", authenticateToken, async (req: any, res) => {
+    try {
+      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      const users = await prisma.user.count({ where: { role: "USER" } });
+      const kurirs = await prisma.user.count({ where: { role: "KURIR" } });
+      const merchants = await (prisma as any).mitraLaundry.count();
+      const orders = await prisma.order.count();
+      
+      const allOrders = await prisma.order.findMany({
+        select: { total_bayar: true, created_at: true, status_order: true },
+      });
+
+      let revenue = 0;
+      for (const order of allOrders) {
+        if (order.status_order === "selesai" || order.status_order === "selesai diterima") {
+          revenue += Number(order.total_bayar);
+        }
+      }
+
+      res.json({
+        totalUsers: users,
+        totalKurirs: kurirs,
+        totalMerchants: merchants,
+        totalOrders: orders,
+        platformRevenue: revenue,
+      });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -650,7 +1224,8 @@ async function startServer() {
       console.log(`\nAkun Default:`);
       console.log(`  ADMIN  : admin@laundryku.com / admin123`);
       console.log(`  KURIR  : kurir@laundryku.com / kurir123`);
-      console.log(`  USER   : budi@gmail.com / user123\n`);
+      console.log(`  USER   : budi@gmail.com / user123`);
+      console.log(`  MERCHANT: merchant@laundryku.com / merchant123\n`);
     });
   }
 
