@@ -42,6 +42,8 @@ class _LoginScreenState extends State<LoginScreen> {
         context.go('/admin');
       } else if (auth.user!.isKurir) {
         context.go('/kurir');
+      } else if (auth.user!.isMerchant) {
+        context.go('/merchant');
       } else {
         context.go('/dashboard');
       }

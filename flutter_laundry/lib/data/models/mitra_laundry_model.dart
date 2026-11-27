@@ -6,6 +6,10 @@ class MitraLaundryModel {
   final double longitude;
   final double hargaPerKg;
   final bool statusAktif;
+  final bool statusVerifikasi;
+  final String? jamOperasional;
+  final String? deskripsi;
+  final String? fotoLaundry;
   // Field non-database — diisi setelah perhitungan Haversine
   double? jarakKm;
 
@@ -17,6 +21,10 @@ class MitraLaundryModel {
     required this.longitude,
     required this.hargaPerKg,
     required this.statusAktif,
+    this.statusVerifikasi = false,
+    this.jamOperasional,
+    this.deskripsi,
+    this.fotoLaundry,
     this.jarakKm,
   });
 
@@ -29,6 +37,10 @@ class MitraLaundryModel {
       longitude: (json['longitude'] as num).toDouble(),
       hargaPerKg: (json['harga_per_kg'] as num).toDouble(),
       statusAktif: json['status_aktif'] as bool? ?? true,
+      statusVerifikasi: json['status_verifikasi'] as bool? ?? false,
+      jamOperasional: json['jam_operasional'] as String?,
+      deskripsi: json['deskripsi'] as String?,
+      fotoLaundry: json['foto_laundry'] as String?,
     );
   }
 
@@ -40,6 +52,10 @@ class MitraLaundryModel {
         'longitude': longitude,
         'harga_per_kg': hargaPerKg,
         'status_aktif': statusAktif,
+        'status_verifikasi': statusVerifikasi,
+        'jam_operasional': jamOperasional,
+        'deskripsi': deskripsi,
+        'foto_laundry': fotoLaundry,
       };
 
   /// Format harga sebagai string Rupiah

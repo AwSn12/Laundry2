@@ -41,27 +41,42 @@ class _TrackingScreenState extends State<TrackingScreen> {
     super.dispose();
   }
 
+  void _handleBack() {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/dashboard');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<OrderProvider>();
 
-    return Scaffold(
-      backgroundColor: AppTheme.bgLight,
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios, size: 18),
-          onPressed: () => context.pop(),
-          color: AppTheme.textDark,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _handleBack();
+      },
+      child: Scaffold(
+        backgroundColor: AppTheme.bgLight,
+        appBar: AppBar(
+          backgroundColor: Colors.white,
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_ios, size: 18),
+            onPressed: _handleBack,
+            color: AppTheme.textDark,
+          ),
+          title: Text('Tracking Order', style: GoogleFonts.inter(fontWeight: FontWeight.w900, color: AppTheme.textDark)),
         ),
-        title: Text('Tracking Order', style: GoogleFonts.inter(fontWeight: FontWeight.w900, color: AppTheme.textDark)),
-      ),
-      body: provider.isLoading
+        body: provider.isLoading
           ? const Center(child: CircularProgressIndicator(color: AppTheme.primary))
           : provider.trackingResult == null
               ? _buildNotFound()
               : _buildTrackingContent(provider.trackingResult!),
+      ),
     );
   }
 
@@ -443,6 +458,22 @@ class _TrackingScreenState extends State<TrackingScreen> {
                   ),
                   MarkerLayer(
                     markers: [
+                      // Lokasi Penjemputan (Rumah User)
+                      if (order.pickupLatitude != null && order.pickupLongitude != null)
+                        Marker(
+                          point: LatLng(order.pickupLatitude!, order.pickupLongitude!),
+                          width: 40,
+                          height: 40,
+                          child: const Icon(Icons.home, color: AppTheme.primary, size: 36),
+                        ),
+                      // Lokasi Mitra (Laundry)
+                      if (order.mitra?.latitude != null && order.mitra?.longitude != null)
+                        Marker(
+                          point: LatLng(order.mitra!.latitude!, order.mitra!.longitude!),
+                          width: 40,
+                          height: 40,
+                          child: const Icon(Icons.store, color: AppTheme.success, size: 36),
+                        ),
                       // Marker kurir (biru)
                       Marker(
                         point: LatLng(mapsProvider.kurirLat!, mapsProvider.kurirLng!),

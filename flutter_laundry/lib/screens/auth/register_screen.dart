@@ -20,11 +20,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _alamatCtrl = TextEditingController();
   final _usernameCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
+  final _namaLaundryCtrl = TextEditingController();
+  final _latCtrl = TextEditingController(text: '0.0');
+  final _lngCtrl = TextEditingController(text: '0.0');
+
   bool _obscure = true;
+  bool _isMerchant = false;
 
   @override
   void dispose() {
-    for (final c in [_namaCtrl, _emailCtrl, _telpCtrl, _alamatCtrl, _usernameCtrl, _passwordCtrl]) {
+    for (final c in [_namaCtrl, _emailCtrl, _telpCtrl, _alamatCtrl, _usernameCtrl, _passwordCtrl, _namaLaundryCtrl, _latCtrl, _lngCtrl]) {
       c.dispose();
     }
     super.dispose();
@@ -33,14 +38,33 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     final auth = context.read<AuthProvider>();
-    final ok = await auth.register(
-      nama: _namaCtrl.text.trim(),
-      email: _emailCtrl.text.trim(),
-      noTelp: _telpCtrl.text.trim(),
-      alamat: _alamatCtrl.text.trim(),
-      username: _usernameCtrl.text.trim(),
-      password: _passwordCtrl.text,
-    );
+    bool ok = false;
+    if (_isMerchant) {
+      if (_namaLaundryCtrl.text.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Nama Laundry wajib diisi')));
+        return;
+      }
+      ok = await auth.registerMerchant(
+        nama: _namaCtrl.text.trim(),
+        email: _emailCtrl.text.trim(),
+        noTelp: _telpCtrl.text.trim(),
+        alamat: _alamatCtrl.text.trim(),
+        username: _usernameCtrl.text.trim(),
+        password: _passwordCtrl.text,
+        namaLaundry: _namaLaundryCtrl.text.trim(),
+        latitude: double.tryParse(_latCtrl.text) ?? 0,
+        longitude: double.tryParse(_lngCtrl.text) ?? 0,
+      );
+    } else {
+      ok = await auth.register(
+        nama: _namaCtrl.text.trim(),
+        email: _emailCtrl.text.trim(),
+        noTelp: _telpCtrl.text.trim(),
+        alamat: _alamatCtrl.text.trim(),
+        username: _usernameCtrl.text.trim(),
+        password: _passwordCtrl.text,
+      );
+    }
     if (!mounted) return;
     if (ok) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -141,6 +165,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ),
               const SizedBox(height: 20),
 
+              // Switch Role
+              Row(
+                children: [
+                  Checkbox(
+                    value: _isMerchant,
+                    onChanged: (v) => setState(() => _isMerchant = v ?? false),
+                    activeColor: AppTheme.primary,
+                  ),
+                  Text('Daftar sebagai Mitra Laundry (Merchant)', style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: AppTheme.textDark)),
+                ],
+              ),
+              const SizedBox(height: 8),
+
               // Form Card
               Container(
                 decoration: BoxDecoration(
@@ -189,6 +226,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               ),
                               validator: (v) => (v?.length ?? 0) < 6 ? 'Min. 6 karakter' : null,
                             ),
+                            if (_isMerchant) ...[
+                              const SizedBox(height: 12),
+                              _buildField('NAMA LAUNDRY', _namaLaundryCtrl, 'Laundry Berkah', Icons.store_outlined, validator: (v) => _isMerchant && (v?.isEmpty ?? true) ? 'Wajib diisi' : null),
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(child: _buildField('LATITUDE', _latCtrl, '0.0', Icons.map_outlined, keyboardType: TextInputType.number)),
+                                  const SizedBox(width: 12),
+                                  Expanded(child: _buildField('LONGITUDE', _lngCtrl, '0.0', Icons.map_outlined, keyboardType: TextInputType.number)),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: 24),
                             SizedBox(
                               width: double.infinity,

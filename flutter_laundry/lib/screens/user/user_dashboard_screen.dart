@@ -279,7 +279,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/order'),
+        onPressed: () => context.push('/laundry-terdekat'),
         backgroundColor: AppTheme.primary,
         icon: const Icon(Icons.add, color: Colors.white),
         label: Text('Pesanan Baru', style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: Colors.white)),
@@ -441,7 +441,7 @@ class _EmptyOrders extends StatelessWidget {
           Text('Yuk, buat order laundry sekarang!', style: GoogleFonts.inter(fontSize: 13, color: AppTheme.textMid)),
           const SizedBox(height: 20),
           OutlinedButton(
-            onPressed: () => context.push('/order'),
+            onPressed: () => context.push('/laundry-terdekat'),
             style: OutlinedButton.styleFrom(
               foregroundColor: AppTheme.primary,
               side: const BorderSide(color: AppTheme.primary),

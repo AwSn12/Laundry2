@@ -62,8 +62,11 @@ class ApiService {
 
   // ─── LAYANAN ─────────────────────────────────────────────────────────────
 
-  static Future<List<LayananModel>> getLayanan() async {
-    final response = await _dio.get(ApiEndpoints.layanan);
+  static Future<List<LayananModel>> getLayanan({int? idMitra}) async {
+    final response = await _dio.get(
+      ApiEndpoints.layanan,
+      queryParameters: idMitra != null ? {'id_mitra': idMitra} : null,
+    );
     final list = response.data as List;
     return list.map((e) => LayananModel.fromJson(e as Map<String, dynamic>)).toList();
   }
@@ -79,24 +82,36 @@ class ApiService {
 
   static Future<OrderModel> createOrder({
     required int idLayanan,
+    int? idMitra,
     required double beratKg,
     required String alamatPickup,
     required String alamatDelivery,
     required String tanggalPickup,
     required String jamPickup,
+    double? pickupLatitude,
+    double? pickupLongitude,
+    double? deliveryLatitude,
+    double? deliveryLongitude,
     String? catatan,
     String metodePembayaran = 'BAYAR DI TEMPAT',
+    String? kodePromo,
   }) async {
     final opts = await _authOptions();
     final response = await _dio.post(ApiEndpoints.orders, options: opts, data: {
       'id_layanan': idLayanan,
+      'id_mitra': idMitra,
       'berat_kg': beratKg,
       'alamat_pickup': alamatPickup,
       'alamat_delivery': alamatDelivery,
       'tanggal_pickup': tanggalPickup,
       'jam_pickup': jamPickup,
+      'pickup_latitude': pickupLatitude,
+      'pickup_longitude': pickupLongitude,
+      'delivery_latitude': deliveryLatitude,
+      'delivery_longitude': deliveryLongitude,
       'catatan': catatan,
       'metode_pembayaran': metodePembayaran,
+      'kode_promo': kodePromo,
     });
     return OrderModel.fromJson(response.data as Map<String, dynamic>);
   }
@@ -113,6 +128,13 @@ class ApiService {
       data: {'status_order': statusOrder, 'keterangan': keterangan},
     );
     return OrderModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  // ─── PROMO ───────────────────────────────────────────────────────────────
+  static Future<Map<String, dynamic>> checkPromo(String kode, double subtotal, double jarak, int idLayanan) async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.checkPromo(kode, subtotal, jarak, idLayanan), options: opts);
+    return response.data as Map<String, dynamic>;
   }
 
   // ─── TRACKING ────────────────────────────────────────────────────────────
@@ -175,11 +197,137 @@ class ApiService {
         .toList();
   }
 
-  // ─── ADMIN STATS ─────────────────────────────────────────────────────────
+  // ─── ADMIN STATS & MANAJEMEN ─────────────────────────────────────────────
 
-  static Future<Map<String, dynamic>> getAdminRevenueStats() async {
+  static Future<Map<String, dynamic>> getAdminStats() async {
     final opts = await _authOptions();
     final response = await _dio.get(ApiEndpoints.adminRevenueStats, options: opts);
     return response.data as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>> getAdminLiveMap() async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.adminLiveMap, options: opts);
+    return response.data as Map<String, dynamic>;
+  }
+
+  static Future<List<dynamic>> getAdminUsers() async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.adminUsers, options: opts);
+    return response.data as List<dynamic>;
+  }
+
+  static Future<void> updateAdminUserStatus(int id, bool statusAktif) async {
+    final opts = await _authOptions();
+    await _dio.patch(ApiEndpoints.adminUserStatus(id), options: opts, data: {'status_aktif': statusAktif});
+  }
+
+  static Future<List<dynamic>> getAdminKurirs() async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.adminKurirs, options: opts);
+    return response.data as List<dynamic>;
+  }
+
+  static Future<void> updateAdminKurirStatus(int id, bool statusAktif) async {
+    final opts = await _authOptions();
+    await _dio.patch(ApiEndpoints.adminKurirStatus(id), options: opts, data: {'status_aktif': statusAktif});
+  }
+
+  static Future<List<dynamic>> getAdminMerchants() async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.adminMerchants, options: opts);
+    return response.data as List<dynamic>;
+  }
+
+  static Future<void> updateAdminMerchantStatus(int id, bool statusAktif) async {
+    final opts = await _authOptions();
+    await _dio.patch(ApiEndpoints.adminMerchantStatus(id), options: opts, data: {'status_aktif': statusAktif});
+  }
+
+  static Future<void> verifyAdminMerchant(int id, bool statusVerifikasi) async {
+    final opts = await _authOptions();
+    await _dio.patch(ApiEndpoints.adminMerchantVerify(id), options: opts, data: {'status_verifikasi': statusVerifikasi});
+  }
+
+  static Future<List<OrderModel>> getAdminOrders() async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.adminOrders, options: opts);
+    final list = response.data as List;
+    return list.map((e) => OrderModel.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  // ─── MERCHANT ────────────────────────────────────────────────────────────
+
+  static Future<Map<String, dynamic>> registerMerchant({
+    required String nama,
+    required String email,
+    required String noTelp,
+    required String alamat,
+    required String username,
+    required String password,
+    required String namaLaundry,
+    required double latitude,
+    required double longitude,
+  }) async {
+    final response = await _dio.post(ApiEndpoints.merchantRegister, data: {
+      'nama': nama,
+      'email': email,
+      'no_telp': noTelp,
+      'alamat': alamat,
+      'username': username,
+      'password': password,
+      'nama_laundry': namaLaundry,
+      'latitude': latitude,
+      'longitude': longitude,
+    });
+    return response.data as Map<String, dynamic>;
+  }
+
+  static Future<List<LayananModel>> getMerchantLayanan() async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.merchantLayanan, options: opts);
+    final list = response.data as List;
+    return list.map((e) => LayananModel.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  static Future<void> createMerchantLayanan(Map<String, dynamic> data) async {
+    final opts = await _authOptions();
+    await _dio.post(ApiEndpoints.merchantLayanan, options: opts, data: data);
+  }
+
+  static Future<void> updateMerchantLayanan(int id, Map<String, dynamic> data) async {
+    final opts = await _authOptions();
+    await _dio.put(ApiEndpoints.merchantLayananById(id), options: opts, data: data);
+  }
+
+  static Future<void> deleteMerchantLayanan(int id) async {
+    final opts = await _authOptions();
+    await _dio.delete(ApiEndpoints.merchantLayananById(id), options: opts);
+  }
+
+  static Future<void> updateMerchantProfile(Map<String, dynamic> data) async {
+    final opts = await _authOptions();
+    await _dio.put(ApiEndpoints.merchantProfile, options: opts, data: data);
+  }
+
+  static Future<Map<String, dynamic>> getMerchantStats() async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.merchantStats, options: opts);
+    return response.data as Map<String, dynamic>;
+  }
+
+  static Future<List<OrderModel>> getMerchantOrders() async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.merchantOrders, options: opts);
+    final list = response.data as List;
+    return list.map((e) => OrderModel.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  static Future<void> updateMerchantOrderStatus(int id, String status, {String? keterangan}) async {
+    final opts = await _authOptions();
+    await _dio.patch(ApiEndpoints.merchantOrderStatus(id), options: opts, data: {
+      'status': status,
+      'keterangan': keterangan,
+    });
   }
 }

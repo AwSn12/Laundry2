@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -34,10 +35,11 @@ class _KurirDashboardScreenState extends State<KurirDashboardScreen> {
     final auth = context.watch<AuthProvider>();
     final orderProv = context.watch<OrderProvider>();
 
-    final relevantStatuses = ['menunggu pickup', 'dijemput kurir', 'selesai', 'diantar'];
+    final relevantStatuses = ['menunggu pickup', 'dijemput kurir', 'sedang dicuci', 'sedang dikeringkan', 'sedang disetrika', 'siap dikirim', 'dalam pengantaran', 'selesai', 'selesai diterima'];
     final orders = orderProv.orders.where((o) => relevantStatuses.contains(o.statusOrder)).toList();
     final pickupCount = orders.where((o) => o.statusOrder == 'menunggu pickup').length;
-    final deliveryCount = orders.where((o) => o.statusOrder == 'selesai').length;
+    final deliveryCount = orders.where((o) => o.statusOrder == 'siap dikirim' || o.statusOrder == 'dalam pengantaran').length;
+    final selesaiCount = orders.where((o) => o.statusOrder == 'selesai' || o.statusOrder == 'selesai diterima').length;
 
     return Scaffold(
       backgroundColor: AppTheme.bgLight,
@@ -127,25 +129,41 @@ class _KurirDashboardScreenState extends State<KurirDashboardScreen> {
                       children: [
                         Expanded(
                           child: Container(
-                            padding: const EdgeInsets.all(20),
+                            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
                             decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppTheme.border)),
                             child: Column(
                               children: [
-                                Text('$pickupCount', style: GoogleFonts.inter(fontSize: 32, fontWeight: FontWeight.w900, color: const Color(0xFFEA580C))),
-                                Text('Pickup Hari Ini', style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textMid)),
+                                Text('$pickupCount', style: GoogleFonts.inter(fontSize: 24, fontWeight: FontWeight.w900, color: const Color(0xFFEA580C))),
+                                const SizedBox(height: 4),
+                                Text('Pickup Hari Ini', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w600, color: AppTheme.textMid), textAlign: TextAlign.center),
                               ],
                             ),
                           ),
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Container(
-                            padding: const EdgeInsets.all(20),
+                            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
                             decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppTheme.border)),
                             child: Column(
                               children: [
-                                Text('$deliveryCount', style: GoogleFonts.inter(fontSize: 32, fontWeight: FontWeight.w900, color: AppTheme.primary)),
-                                Text('Delivery Hari Ini', style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textMid)),
+                                Text('$deliveryCount', style: GoogleFonts.inter(fontSize: 24, fontWeight: FontWeight.w900, color: AppTheme.primary)),
+                                const SizedBox(height: 4),
+                                Text('Delivery Hari Ini', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w600, color: AppTheme.textMid), textAlign: TextAlign.center),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
+                            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppTheme.border)),
+                            child: Column(
+                              children: [
+                                Text('$selesaiCount', style: GoogleFonts.inter(fontSize: 24, fontWeight: FontWeight.w900, color: AppTheme.success)),
+                                const SizedBox(height: 4),
+                                Text('Selesai Hari Ini', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w600, color: AppTheme.textMid), textAlign: TextAlign.center),
                               ],
                             ),
                           ),
@@ -235,7 +253,7 @@ class _KurirOrderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isPickup = order.statusOrder.contains('pickup');
+    final isPickup = order.statusOrder.contains('pickup') || order.statusOrder == 'dijemput kurir';
     return GestureDetector(
       onTap: () => showOrderDetailSheet(context, order),
       child: Container(
@@ -317,46 +335,104 @@ class _KurirOrderCard extends StatelessWidget {
             const SizedBox(height: 16),
 
             // Action Button ONLY (tombol kamera dihapus)
-            SizedBox(width: double.infinity, child: _buildActionButton(order)),
+            SizedBox(width: double.infinity, child: _buildActionButton(context, order)),
           ],
         ),
       ),
     ));
   }
 
-  Widget _buildActionButton(OrderModel order) {
+  Future<void> _launchMaps(BuildContext context, String address) async {
+    // Karena OrderModel tidak memiliki field latitude/longitude, kita gunakan alamat text (fallback)
+    final url = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${Uri.encodeComponent(address)}');
+    
+    try {
+      if (await canLaunchUrl(url)) {
+        await launchUrl(url, mode: LaunchMode.externalApplication);
+      } else {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Gagal membuka Google Maps'), backgroundColor: AppTheme.error),
+          );
+        }
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Gagal membuka Google Maps'), backgroundColor: AppTheme.error),
+        );
+      }
+    }
+  }
+
+  Widget _buildActionButton(BuildContext context, OrderModel order) {
+    Widget actionBtn;
+    String targetAddress = '';
+
     switch (order.statusOrder) {
       case 'menunggu pickup':
-        return FilledButton.icon(
+        targetAddress = order.alamatPickup;
+        actionBtn = FilledButton.icon(
           onPressed: () => onUpdate('dijemput kurir', 'Kurir sudah mengambil pakaian. Sedang menuju workshop.'),
           icon: const Icon(Icons.check_circle, size: 18),
           label: const Text('Konfirmasi Pickup'),
           style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEA580C), padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
         );
+        break;
       case 'dijemput kurir':
         return FilledButton.icon(
-          onPressed: () => onUpdate('sedang dicuci', 'Pakaian telah sampai di workshop dan mulai diproses.'),
+          onPressed: () => onUpdate('diterima laundry', 'Pakaian telah sampai di workshop dan siap diproses.'),
           icon: const Icon(Icons.arrow_forward, size: 18),
-          label: const Text('Serahkan ke Workshop'),
+          label: const Text('Serahkan ke Laundry'),
           style: FilledButton.styleFrom(backgroundColor: AppTheme.primary, padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
         );
-      case 'selesai':
-        return FilledButton.icon(
-          onPressed: () => onUpdate('diantar', 'Laundry bersih Anda sedang dalam perjalanan ke alamat tujuan.'),
+      case 'siap dikirim':
+        targetAddress = order.alamatDelivery;
+        actionBtn = FilledButton.icon(
+          onPressed: () => onUpdate('dalam pengantaran', 'Laundry bersih Anda sedang dalam perjalanan ke alamat tujuan.'),
           icon: const Icon(Icons.local_shipping, size: 18),
-          label: const Text('Ambil & Antar'),
+          label: const Text('Ambil dari Laundry'),
           style: FilledButton.styleFrom(backgroundColor: const Color(0xFF4F46E5), padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
         );
-      case 'diantar':
-        return FilledButton.icon(
-          onPressed: () => onUpdate('selesai diterima', 'Paket telah diterima dengan baik. Terima kasih!'),
+        break;
+      case 'dalam pengantaran':
+        targetAddress = order.alamatDelivery;
+        actionBtn = FilledButton.icon(
+          onPressed: () => onUpdate('selesai diterima', 'Pesanan telah selesai dan diterima oleh pelanggan. Terima kasih!'),
           icon: const Icon(Icons.done_all, size: 18),
           label: const Text('Selesaikan Pengantaran'),
           style: FilledButton.styleFrom(backgroundColor: AppTheme.success, padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
         );
+        break;
       default:
         return const SizedBox();
     }
+
+    if (targetAddress.isEmpty) return actionBtn;
+
+    return Row(
+      children: [
+        Expanded(
+          flex: 1,
+          child: OutlinedButton.icon(
+            onPressed: () => _launchMaps(context, targetAddress),
+            icon: const Icon(Icons.navigation_outlined, size: 18),
+            label: const Text('Navigasi'),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              foregroundColor: AppTheme.primary,
+              side: const BorderSide(color: AppTheme.primary),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 1,
+          child: actionBtn,
+        ),
+      ],
+    );
   }
 }
 

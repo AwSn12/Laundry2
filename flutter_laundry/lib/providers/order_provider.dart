@@ -7,21 +7,28 @@ class OrderProvider extends ChangeNotifier {
   List<OrderModel> _orders = [];
   List<LayananModel> _layanan = [];
   bool _isLoading = false;
+  bool _isLoadingLayanan = false;
   String? _error;
   OrderModel? _trackingResult;
 
   List<OrderModel> get orders => _orders;
   List<LayananModel> get layanan => _layanan;
   bool get isLoading => _isLoading;
+  bool get isLoadingLayanan => _isLoadingLayanan;
   String? get error => _error;
   OrderModel? get trackingResult => _trackingResult;
 
-  Future<void> fetchLayanan() async {
+  Future<void> fetchLayanan({int? idMitra}) async {
+    _isLoadingLayanan = true;
+    notifyListeners();
     try {
-      _layanan = await ApiService.getLayanan();
+      _layanan = await ApiService.getLayanan(idMitra: idMitra);
       notifyListeners();
     } catch (e) {
       _error = e.toString();
+      notifyListeners();
+    } finally {
+      _isLoadingLayanan = false;
       notifyListeners();
     }
   }
@@ -39,15 +46,21 @@ class OrderProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> createOrder({
+  Future<String?> createOrder({
     required int idLayanan,
+    int? idMitra,
     required double beratKg,
     required String alamatPickup,
     required String alamatDelivery,
     required String tanggalPickup,
     required String jamPickup,
+    double? pickupLatitude,
+    double? pickupLongitude,
+    double? deliveryLatitude,
+    double? deliveryLongitude,
     String? catatan,
     String metodePembayaran = 'BAYAR DI TEMPAT',
+    String? kodePromo,
   }) async {
     _isLoading = true;
     _error = null;
@@ -55,23 +68,29 @@ class OrderProvider extends ChangeNotifier {
     try {
       final order = await ApiService.createOrder(
         idLayanan: idLayanan,
+        idMitra: idMitra,
         beratKg: beratKg,
         alamatPickup: alamatPickup,
         alamatDelivery: alamatDelivery,
         tanggalPickup: tanggalPickup,
         jamPickup: jamPickup,
+        pickupLatitude: pickupLatitude,
+        pickupLongitude: pickupLongitude,
+        deliveryLatitude: deliveryLatitude,
+        deliveryLongitude: deliveryLongitude,
         catatan: catatan,
         metodePembayaran: metodePembayaran,
+        kodePromo: kodePromo,
       );
       _orders.insert(0, order);
       _isLoading = false;
       notifyListeners();
-      return true;
+      return order.kodeOrder;
     } catch (e) {
       _error = e.toString();
       _isLoading = false;
       notifyListeners();
-      return false;
+      return null;
     }
   }
 

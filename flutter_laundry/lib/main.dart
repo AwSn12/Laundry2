@@ -15,12 +15,23 @@ import 'screens/auth/login_screen.dart';
 import 'screens/auth/register_screen.dart';
 import 'screens/user/user_dashboard_screen.dart';
 import 'screens/user/order_screen.dart';
+import 'screens/user/payment_screen.dart';
 import 'screens/user/tracking_screen.dart';
 import 'screens/user/laundry_terdekat_screen.dart';
 import 'screens/user/detail_laundry_screen.dart';
 import 'screens/admin/admin_dashboard_screen.dart';
+import 'screens/admin/admin_live_map_screen.dart';
+import 'screens/admin/admin_manage_users_screen.dart';
+import 'screens/admin/admin_manage_kurirs_screen.dart';
+import 'screens/admin/admin_manage_merchants_screen.dart';
+import 'screens/admin/admin_manage_orders_screen.dart';
 import 'screens/kurir/kurir_dashboard_screen.dart';
+import 'screens/merchant/merchant_dashboard_screen.dart';
+import 'screens/merchant/merchant_order_screen.dart';
+import 'screens/merchant/merchant_layanan_screen.dart';
+import 'screens/merchant/merchant_profile_screen.dart';
 import 'data/models/mitra_laundry_model.dart';
+import 'data/models/layanan_model.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -45,9 +56,6 @@ class _LaundryAppState extends State<LaundryApp> {
     _authProvider = AuthProvider()..checkAuth();
 
     // ─── Router dengan refreshListenable ────────────────────────────────────
-    // Menggunakan AuthProvider sebagai refreshListenable agar redirect
-    // dipanggil ulang setiap kali status auth berubah (tanpa race condition
-    // dengan async StorageService).
     _router = GoRouter(
       initialLocation: '/',
       refreshListenable: _authProvider,
@@ -55,25 +63,24 @@ class _LaundryAppState extends State<LaundryApp> {
         final status = _authProvider.status;
         final loc = state.uri.toString();
 
-        // Masih loading sesi — jangan redirect dulu
         if (status == AuthStatus.initial) return null;
 
         final isLoggedIn = status == AuthStatus.authenticated;
         final user = _authProvider.user;
 
-        // Sudah login tapi ke halaman auth → redirect ke dashboard sesuai role
         if (isLoggedIn && (loc == '/login' || loc == '/register' || loc == '/')) {
           if (user?.isAdmin ?? false) return '/admin';
           if (user?.isKurir ?? false) return '/kurir';
+          if (user?.isMerchant ?? false) return '/merchant';
           return '/dashboard';
         }
 
-        // Belum login tapi ke halaman protected
         final protectedRoutes = [
           '/dashboard',
           '/order',
           '/admin',
           '/kurir',
+          '/merchant',
           '/laundry-terdekat',
           '/tracking',
         ];
@@ -88,13 +95,47 @@ class _LaundryAppState extends State<LaundryApp> {
         GoRoute(path: '/login', builder: (ctx, state) => const LoginScreen()),
         GoRoute(path: '/register', builder: (ctx, state) => const RegisterScreen()),
         GoRoute(path: '/dashboard', builder: (ctx, state) => const UserDashboardScreen()),
-        GoRoute(path: '/order', builder: (ctx, state) => const OrderScreen()),
+        GoRoute(
+          path: '/order', 
+          builder: (ctx, state) {
+            final extra = state.extra as Map<String, dynamic>?;
+            final mitra = extra?['mitra'] as MitraLaundryModel?;
+            final layanan = extra?['layanan'] as LayananModel?;
+            return OrderScreen(mitra: mitra, layanan: layanan);
+          }
+        ),
         GoRoute(
           path: '/tracking/:kode',
           builder: (ctx, state) => TrackingScreen(kodeOrder: state.pathParameters['kode'] ?? ''),
         ),
+        GoRoute(
+          path: '/payment',
+          builder: (ctx, state) {
+            final extra = state.extra as Map<String, dynamic>?;
+            return PaymentScreen(
+              kodeOrder: extra?['kodeOrder'] ?? '',
+              metodeAwal: extra?['metodeAwal'] ?? 'TRANSFER BANK',
+            );
+          },
+        ),
         GoRoute(path: '/admin', builder: (ctx, state) => const AdminDashboardScreen()),
+        GoRoute(path: '/admin/live-map', builder: (ctx, state) => const AdminLiveMapScreen()),
+        GoRoute(path: '/admin/users', builder: (ctx, state) => const AdminManageUsersScreen()),
+        GoRoute(path: '/admin/kurirs', builder: (ctx, state) => const AdminManageKurirsScreen()),
+        GoRoute(path: '/admin/merchants', builder: (ctx, state) => const AdminManageMerchantsScreen()),
+        GoRoute(path: '/admin/orders', builder: (ctx, state) => const AdminManageOrdersScreen()),
         GoRoute(path: '/kurir', builder: (ctx, state) => const KurirDashboardScreen()),
+        GoRoute(path: '/merchant', builder: (ctx, state) => const MerchantDashboardScreen()),
+        GoRoute(path: '/merchant/orders', builder: (ctx, state) => const MerchantOrderScreen()),
+        GoRoute(path: '/merchant/layanan', builder: (ctx, state) => const MerchantLayananScreen()),
+        GoRoute(
+          path: '/merchant/profile',
+          builder: (ctx, state) {
+            final mitra = state.extra as MitraLaundryModel?;
+            if (mitra == null) return const MerchantDashboardScreen();
+            return MerchantProfileScreen(mitra: mitra);
+          },
+        ),
 
         // ─── LBS Routes ────────────────────────────────────────────────────
         GoRoute(

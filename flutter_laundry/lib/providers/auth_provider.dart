@@ -72,6 +72,37 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<bool> registerMerchant({
+    required String nama,
+    required String email,
+    required String noTelp,
+    required String alamat,
+    required String username,
+    required String password,
+    required String namaLaundry,
+    required double latitude,
+    required double longitude,
+  }) async {
+    _status = AuthStatus.loading;
+    _error = null;
+    notifyListeners();
+    try {
+      await ApiService.registerMerchant(
+        nama: nama, email: email, noTelp: noTelp,
+        alamat: alamat, username: username, password: password,
+        namaLaundry: namaLaundry, latitude: latitude, longitude: longitude,
+      );
+      _status = AuthStatus.unauthenticated;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _status = AuthStatus.error;
+      _error = _parseError(e);
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<void> logout() async {
     await StorageService.clearAll();
     _user = null;

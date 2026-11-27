@@ -5,14 +5,13 @@ services:
     region: singapore
     plan: free
     rootDir: ravlaundry_web
-    buildCommand: npm install && npx prisma generate
+    buildCommand: npm install --include=dev && npm run build
     startCommand: npx tsx server.ts
+    healthCheckPath: /api/health
     envVars:
       - key: DATABASE_URL
         sync: false
       - key: JWT_SECRET
         sync: false
-      - key: PORT
-        value: 3000
       - key: NODE_ENV
         value: production

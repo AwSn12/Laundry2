@@ -1,5 +1,6 @@
 class LayananModel {
   final int idLayanan;
+  final int? idMitra;
   final String namaLayanan;
   final String deskripsi;
   final double hargaPerKg;
@@ -8,6 +9,7 @@ class LayananModel {
 
   LayananModel({
     required this.idLayanan,
+    this.idMitra,
     required this.namaLayanan,
     required this.deskripsi,
     required this.hargaPerKg,
@@ -18,6 +20,7 @@ class LayananModel {
   factory LayananModel.fromJson(Map<String, dynamic> json) {
     return LayananModel(
       idLayanan: json['id_layanan'] as int,
+      idMitra: json['id_mitra'] as int?,
       namaLayanan: json['nama_layanan'] as String,
       deskripsi: json['deskripsi'] as String,
       hargaPerKg: (json['harga_per_kg'] as num).toDouble(),

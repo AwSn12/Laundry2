@@ -26,10 +26,29 @@ class TrackingModel {
   }
 }
 
+class OrderUser {
+  final String nama;
+  OrderUser({required this.nama});
+  factory OrderUser.fromJson(Map<String, dynamic> json) => OrderUser(nama: json['nama'] ?? '-');
+}
+
+class OrderMitra {
+  final String namaLaundry;
+  final double? latitude;
+  final double? longitude;
+  OrderMitra({required this.namaLaundry, this.latitude, this.longitude});
+  factory OrderMitra.fromJson(Map<String, dynamic> json) => OrderMitra(
+        namaLaundry: json['nama_laundry'] ?? '-',
+        latitude: (json['latitude'] as num?)?.toDouble(),
+        longitude: (json['longitude'] as num?)?.toDouble(),
+      );
+}
+
 class OrderModel {
   final int idOrder;
   final int idUser;
   final int idLayanan;
+  final int? idMitra;
   final int? idKurir;
   final String kodeOrder;
   final double beratKg;
@@ -38,18 +57,26 @@ class OrderModel {
   final double totalBayar;
   final String alamatPickup;
   final String alamatDelivery;
+  final String metodePembayaran;
+  final double? pickupLatitude;
+  final double? pickupLongitude;
+  final double? deliveryLatitude;
+  final double? deliveryLongitude;
   final DateTime tanggalPickup;
   final String jamPickup;
   final String? catatan;
   final String statusOrder;
   final DateTime createdAt;
   final LayananModel? layanan;
+  final OrderUser? user;
+  final OrderMitra? mitra;
   final List<TrackingModel> tracking;
 
   OrderModel({
     required this.idOrder,
     required this.idUser,
     required this.idLayanan,
+    this.idMitra,
     this.idKurir,
     required this.kodeOrder,
     required this.beratKg,
@@ -58,36 +85,51 @@ class OrderModel {
     required this.totalBayar,
     required this.alamatPickup,
     required this.alamatDelivery,
+    required this.metodePembayaran,
+    this.pickupLatitude,
+    this.pickupLongitude,
+    this.deliveryLatitude,
+    this.deliveryLongitude,
     required this.tanggalPickup,
     required this.jamPickup,
     this.catatan,
     required this.statusOrder,
     required this.createdAt,
     this.layanan,
+    this.user,
+    this.mitra,
     this.tracking = const [],
   });
 
   factory OrderModel.fromJson(Map<String, dynamic> json) {
     return OrderModel(
-      idOrder: json['id_order'] as int,
-      idUser: json['id_user'] as int,
-      idLayanan: json['id_layanan'] as int,
+      idOrder: json['id_order'] as int? ?? 0,
+      idUser: json['id_user'] as int? ?? 0,
+      idLayanan: json['id_layanan'] as int? ?? 0,
+      idMitra: json['id_mitra'] as int?,
       idKurir: json['id_kurir'] as int?,
-      kodeOrder: json['kode_order'] as String,
-      beratKg: (json['berat_kg'] as num).toDouble(),
-      subtotal: (json['subtotal'] as num).toDouble(),
-      ongkir: (json['ongkir'] as num).toDouble(),
+      kodeOrder: json['kode_order'] as String? ?? '',
+      beratKg: (json['berat_kg'] as num?)?.toDouble() ?? 0.0,
+      subtotal: (json['subtotal'] as num?)?.toDouble() ?? 0.0,
+      ongkir: (json['ongkir'] as num?)?.toDouble() ?? 0.0,
       totalBayar: (json['total_bayar'] as num).toDouble(),
-      alamatPickup: json['alamat_pickup'] as String,
-      alamatDelivery: json['alamat_delivery'] as String,
-      tanggalPickup: DateTime.parse(json['tanggal_pickup'] as String),
-      jamPickup: json['jam_pickup'] as String,
+      alamatPickup: json['alamat_pickup'] as String? ?? '-',
+      alamatDelivery: json['alamat_delivery'] as String? ?? '-',
+      metodePembayaran: json['metode_pembayaran'] as String? ?? 'BAYAR DI TEMPAT',
+      pickupLatitude: (json['pickup_latitude'] as num?)?.toDouble(),
+      pickupLongitude: (json['pickup_longitude'] as num?)?.toDouble(),
+      deliveryLatitude: (json['delivery_latitude'] as num?)?.toDouble(),
+      deliveryLongitude: (json['delivery_longitude'] as num?)?.toDouble(),
+      tanggalPickup: json['tanggal_pickup'] != null ? DateTime.tryParse(json['tanggal_pickup'].toString()) ?? DateTime.now() : DateTime.now(),
+      jamPickup: json['jam_pickup'] as String? ?? '',
       catatan: json['catatan'] as String?,
-      statusOrder: json['status_order'] as String,
-      createdAt: DateTime.parse(json['created_at'] as String),
+      statusOrder: json['status_order'] as String? ?? '',
+      createdAt: json['created_at'] != null ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now() : DateTime.now(),
       layanan: json['layanan'] != null
           ? LayananModel.fromJson(json['layanan'] as Map<String, dynamic>)
           : null,
+      user: json['user'] != null ? OrderUser.fromJson(json['user']) : null,
+      mitra: json['mitra'] != null ? OrderMitra.fromJson(json['mitra']) : null,
       tracking: json['tracking'] != null
           ? (json['tracking'] as List)
               .map((t) => TrackingModel.fromJson(t as Map<String, dynamic>))

@@ -6,7 +6,11 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/haversine_util.dart';
 import '../../data/models/mitra_laundry_model.dart';
 
-class DetailLaundryScreen extends StatelessWidget {
+import 'package:provider/provider.dart';
+import '../../providers/order_provider.dart';
+import '../../data/models/layanan_model.dart';
+
+class DetailLaundryScreen extends StatefulWidget {
   final MitraLaundryModel mitra;
   final double? userLat;
   final double? userLng;
@@ -19,7 +23,28 @@ class DetailLaundryScreen extends StatelessWidget {
   });
 
   @override
+  State<DetailLaundryScreen> createState() => _DetailLaundryScreenState();
+}
+
+class _DetailLaundryScreenState extends State<DetailLaundryScreen> {
+  LayananModel? _selectedLayanan;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<OrderProvider>().fetchLayanan(idMitra: widget.mitra.id);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final mitra = widget.mitra;
+    final userLat = widget.userLat;
+    final userLng = widget.userLng;
+    final orderProv = context.watch<OrderProvider>();
+    final layananList = orderProv.layanan;
+
     final hasLocation = userLat != null && userLng != null;
     final detail = hasLocation
         ? HaversineUtil.detailPerhitungan(
@@ -231,10 +256,48 @@ class DetailLaundryScreen extends StatelessWidget {
                     const SizedBox(height: 16),
                   ],
 
+                  // ─── Layanan List ─────────────────────────────────────
+                  _SectionCard(
+                    title: 'Pilih Layanan',
+                    icon: Icons.local_laundry_service,
+                    children: [
+                      if (orderProv.isLoadingLayanan)
+                        const Center(child: CircularProgressIndicator())
+                      else if (layananList.isEmpty)
+                        const Center(child: Text('Tidak ada layanan tersedia'))
+                      else
+                        ...layananList.map((layanan) => RadioListTile<LayananModel>(
+                              title: Text(layanan.namaLayanan, style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
+                              subtitle: Text(
+                                'Rp ${layanan.hargaPerKg} / kg • Estimasi ${layanan.estimasiHari} hari',
+                                style: GoogleFonts.inter(fontSize: 12, color: AppTheme.textMid),
+                              ),
+                              value: layanan,
+                              groupValue: _selectedLayanan,
+                              activeColor: AppTheme.primary,
+                              contentPadding: EdgeInsets.zero,
+                              onChanged: (val) {
+                                setState(() {
+                                  _selectedLayanan = val;
+                                });
+                              },
+                            )),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
                   // ─── Tombol Order ─────────────────────────────────────
                   if (mitra.statusAktif) ...[
                     ElevatedButton.icon(
-                      onPressed: () => context.push('/order'),
+                      onPressed: () {
+                        if (_selectedLayanan == null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Pilih layanan terlebih dahulu')),
+                          );
+                          return;
+                        }
+                        context.push('/order', extra: {'mitra': mitra, 'layanan': _selectedLayanan});
+                      },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppTheme.primary,
                         minimumSize: const Size(double.infinity, 52),
