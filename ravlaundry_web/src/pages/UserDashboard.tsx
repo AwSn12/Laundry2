@@ -137,8 +137,23 @@ export default function UserDashboard() {
   const handleReorder = async (order: any) => {
     try {
       const res = await api.post(`/orders/${order.id_order}/reorder`);
-      toast.success(`Pesanan ulang #${res.data?.kode_order} berhasil dibuat!`);
+      const newOrder = res.data;
       fetchOrders();
+      if (newOrder?.metode_pembayaran && newOrder.metode_pembayaran !== "BAYAR DI TEMPAT") {
+        toast.info(`Pesanan ulang #${newOrder.kode_order} dibuat. Membuka halaman pembayaran...`);
+        try {
+          const snapRes = await api.post(`/orders/${newOrder.id_order}/midtrans/snap`);
+          if (snapRes.data?.redirect_url) {
+            window.open(snapRes.data.redirect_url, "_blank", "noopener,noreferrer");
+            return;
+          }
+        } catch {
+          // fallback to tracking page
+        }
+        navigate(`/tracking/${newOrder.kode_order}`);
+      } else {
+        toast.success(`Pesanan ulang #${newOrder?.kode_order} berhasil dibuat!`);
+      }
     } catch (err: any) {
       toast.error(err?.response?.data?.error || "Gagal membuat pesanan ulang");
     }

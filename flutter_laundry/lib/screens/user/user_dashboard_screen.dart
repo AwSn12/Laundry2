@@ -411,6 +411,10 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                           order: order,
                           statusBg: _statusBg(order.statusOrder),
                           statusColor: _statusColor(order.statusOrder),
+                          onPay: (order.metodePembayaran != 'BAYAR DI TEMPAT' &&
+                                  order.pembayaran?.statusPembayaran != 'lunas')
+                              ? () => context.push('/payment', extra: order)
+                              : null,
                           onCancel: (['menunggu konfirmasi merchant', 'menunggu pickup'].contains(order.statusOrder) && order.idKurir == null)
                               ? () => _handleCancelOrder(context, order)
                               : null,
@@ -486,12 +490,22 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
       if (!context.mounted) return;
       await context.read<OrderProvider>().fetchOrders();
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Pesanan ulang #${newOrder.kodeOrder} berhasil dibuat!'),
-          backgroundColor: AppTheme.success,
-        ),
-      );
+      if (newOrder.metodePembayaran != 'BAYAR DI TEMPAT') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Pesanan ulang #${newOrder.kodeOrder} dibuat. Silakan selesaikan pembayaran!'),
+            backgroundColor: AppTheme.primary,
+          ),
+        );
+        context.push('/payment', extra: newOrder);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Pesanan ulang #${newOrder.kodeOrder} berhasil dibuat!'),
+            backgroundColor: AppTheme.success,
+          ),
+        );
+      }
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -597,6 +611,7 @@ class _StatCard extends StatelessWidget {
 class _OrderCard extends StatelessWidget {
   final OrderModel order;
   final Color statusBg, statusColor;
+  final VoidCallback? onPay;
   final VoidCallback? onCancel;
   final VoidCallback? onReorder;
   final VoidCallback? onReview;
@@ -605,6 +620,7 @@ class _OrderCard extends StatelessWidget {
     required this.order,
     required this.statusBg,
     required this.statusColor,
+    this.onPay,
     this.onCancel,
     this.onReorder,
     this.onReview,
@@ -684,6 +700,13 @@ class _OrderCard extends StatelessWidget {
                 ),
                 Row(
                   children: [
+                    if (onPay != null)
+                      TextButton.icon(
+                        onPressed: onPay,
+                        icon: const Icon(Icons.payment, size: 15),
+                        label: Text('Bayar', style: GoogleFonts.inter(fontWeight: FontWeight.w800, fontSize: 12)),
+                        style: TextButton.styleFrom(foregroundColor: const Color(0xFFEA580C)),
+                      ),
                     if (onCancel != null)
                       TextButton.icon(
                         onPressed: onCancel,

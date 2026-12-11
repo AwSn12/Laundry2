@@ -1081,7 +1081,10 @@ async function startServer() {
 
       const orderId = parseInt(id);
       if (Number.isNaN(orderId)) return res.status(400).json({ error: "ID pesanan tidak valid." });
-      const existingOrder = await prisma.order.findUnique({ where: { id_order: orderId } });
+      const existingOrder = await prisma.order.findUnique({
+        where: { id_order: orderId },
+        include: { pembayaran: true },
+      });
       if (!existingOrder) {
         return res.status(404).json({ error: "Pesanan tidak ditemukan." });
       }
@@ -1113,6 +1116,16 @@ async function startServer() {
         if (!MERCHANT_ALLOWED_STATUSES.includes(status_order)) {
           return res.status(403).json({
             error: "Merchant hanya dapat mengonfirmasi pesanan dan memperbarui tahap proses laundry.",
+          });
+        }
+        if (
+          status_order !== "ditolak merchant" &&
+          existingOrder.metode_pembayaran !== "BAYAR DI TEMPAT" &&
+          existingOrder.pembayaran?.status_pembayaran !== "lunas"
+        ) {
+          const payStatus = existingOrder.pembayaran?.status_pembayaran || "belum bayar";
+          return res.status(400).json({
+            error: `Pesanan non-COD belum LUNAS (status: ${payStatus}). Tunggu pelanggan menyelesaikan pembayaran terlebih dahulu.`,
           });
         }
       } else if (isCourier(role)) {
@@ -2910,11 +2923,24 @@ async function startServer() {
       const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
       if (!mitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
 
-      const order = await prisma.order.findUnique({ where: { id_order: parseInt(id) } });
+      const order = await prisma.order.findUnique({
+        where: { id_order: parseInt(id) },
+        include: { pembayaran: true },
+      });
       if (!order || order.id_mitra !== mitra.id) return res.status(403).json({ error: "Pesanan tidak ditemukan atau bukan milik mitra Anda." });
       if (TERMINAL_ORDER_STATUSES.includes(order.status_order)) {
         return res.status(400).json({
           error: `Pesanan berstatus final (${order.status_order}) tidak dapat diubah lagi.`,
+        });
+      }
+      if (
+        status !== "ditolak merchant" &&
+        order.metode_pembayaran !== "BAYAR DI TEMPAT" &&
+        order.pembayaran?.status_pembayaran !== "lunas"
+      ) {
+        const payStatus = order.pembayaran?.status_pembayaran || "belum bayar";
+        return res.status(400).json({
+          error: `Pesanan non-COD belum LUNAS (status: ${payStatus}). Tunggu pelanggan menyelesaikan pembayaran terlebih dahulu.`,
         });
       }
 
