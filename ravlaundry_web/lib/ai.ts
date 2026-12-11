@@ -23,8 +23,21 @@ export function isGeminiConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
 }
 
+const DEFAULT_MODEL = "gemini-flash-latest";
+const FALLBACK_MODELS = [
+  "gemini-flash-latest",
+  "gemini-flash-lite-latest",
+  "gemini-3.5-flash-lite",
+  "gemini-3-flash-preview",
+];
+
 function getModel(): string {
-  return (process.env.GEMINI_MODEL || "gemini-2.5-flash").trim().replace(/^["']|["']$/g, "");
+  return (process.env.GEMINI_MODEL || DEFAULT_MODEL).trim().replace(/^["']|["']$/g, "") || DEFAULT_MODEL;
+}
+
+function getCandidateModels(): string[] {
+  const primary = getModel();
+  return [primary, ...FALLBACK_MODELS.filter((m) => m !== primary)];
 }
 
 function getApiKey(): string {
@@ -137,8 +150,7 @@ export async function askGemini(message: string, history: ChatTurn[]): Promise<s
   }
 
   const apiKey = getApiKey();
-  const model = getModel();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const candidates = getCandidateModels();
   const contents = [...history, { role: "user" as const, text: message }].map((t) => ({
     role: t.role,
     parts: [{ text: t.text }],
@@ -148,39 +160,55 @@ export async function askGemini(message: string, history: ChatTurn[]): Promise<s
   const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
 
   try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-        contents,
-        generationConfig: { temperature: 0.3, maxOutputTokens: 600 },
-      }),
-      signal: controller.signal,
-    });
+    let lastErrorDiag: { model: string; httpStatus: number; errorStatus: string | null; errorCategory: string; sanitizedMessage: string } | null = null;
 
-    if (res.status === 429) {
-      const diag = await parseUpstreamError(res);
-      console.error("[AI] Gemini upstream 429", JSON.stringify({ model, ...diag }));
-      throw new AiError(429, "AI_RATE_LIMITED", "Layanan AI sedang sibuk. Coba lagi beberapa saat lagi.");
-    }
-    if (!res.ok) {
-      const diag = await parseUpstreamError(res);
-      // Log diagnostik aman (sudah disanitasi, tanpa API key) ke runtime logs; jangan teruskan ke pengguna
-      console.error("[AI] Gemini upstream error", JSON.stringify({ model, ...diag }));
-      throw new AiError(502, "AI_UPSTREAM_ERROR", "Layanan AI sedang tidak tersedia. Silakan coba lagi nanti.");
+    for (const model of candidates) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+          contents,
+          generationConfig: { temperature: 0.3, maxOutputTokens: 600 },
+        }),
+        signal: controller.signal,
+      });
+
+      if (res.status === 429) {
+        const diag = await parseUpstreamError(res);
+        console.error("[AI] Gemini upstream 429", JSON.stringify({ model, ...diag }));
+        throw new AiError(429, "AI_RATE_LIMITED", "Layanan AI sedang sibuk. Coba lagi beberapa saat lagi.");
+      }
+      if (res.status === 404) {
+        const diag = await parseUpstreamError(res);
+        lastErrorDiag = { model, ...diag };
+        console.warn("[AI] Gemini model unavailable (404), trying fallback", JSON.stringify(lastErrorDiag));
+        continue;
+      }
+      if (!res.ok) {
+        const diag = await parseUpstreamError(res);
+        // Log diagnostik aman (sudah disanitasi, tanpa API key) ke runtime logs; jangan teruskan ke pengguna
+        console.error("[AI] Gemini upstream error", JSON.stringify({ model, ...diag }));
+        throw new AiError(502, "AI_UPSTREAM_ERROR", "Layanan AI sedang tidak tersedia. Silakan coba lagi nanti.");
+      }
+
+      const data: any = await res.json();
+      const text: string = (data?.candidates?.[0]?.content?.parts || [])
+        .map((p: any) => (typeof p?.text === "string" ? p.text : ""))
+        .join("")
+        .trim();
+
+      if (!text) {
+        throw new AiError(502, "AI_EMPTY_RESPONSE", "AI tidak dapat menjawab pertanyaan tersebut. Coba ubah pertanyaan Anda.");
+      }
+      return sanitizeModelOutput(text);
     }
 
-    const data: any = await res.json();
-    const text: string = (data?.candidates?.[0]?.content?.parts || [])
-      .map((p: any) => (typeof p?.text === "string" ? p.text : ""))
-      .join("")
-      .trim();
-
-    if (!text) {
-      throw new AiError(502, "AI_EMPTY_RESPONSE", "AI tidak dapat menjawab pertanyaan tersebut. Coba ubah pertanyaan Anda.");
+    if (lastErrorDiag) {
+      console.error("[AI] All Gemini candidate models returned 404", JSON.stringify(lastErrorDiag));
     }
-    return sanitizeModelOutput(text);
+    throw new AiError(502, "AI_UPSTREAM_ERROR", "Layanan AI sedang tidak tersedia. Silakan coba lagi nanti.");
   } catch (err: any) {
     if (err instanceof AiError) throw err;
     if (err?.name === "AbortError") {
