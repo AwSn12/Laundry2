@@ -19,6 +19,7 @@ import { format } from "date-fns";
 import { id } from "date-fns/locale";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
 
 export default function TrackingPage() {
   const { kode } = useParams();
@@ -79,7 +80,15 @@ export default function TrackingPage() {
             <p className="text-slate-400 font-medium italic">Update status terakhir: {order.tracking[0] ? format(new Date(order.tracking[0].waktu_update), "dd MMM yyyy, HH:mm", { locale: id }) : "-"}</p>
          </div>
          <div className="flex items-center space-x-2">
-            <Button variant="outline" className="border-slate-200 h-12 px-6 rounded-xl font-bold group">
+            <Button
+              variant="outline"
+              onClick={() => {
+                const msg = encodeURIComponent(`Halo Admin RAVLaundry, saya ingin menanyakan pesanan #${order.kode_order}.`);
+                window.open(`https://wa.me/628123456789?text=${msg}`, "_blank");
+                toast.success("Membuka WhatsApp Admin RAVLaundry...");
+              }}
+              className="border-slate-200 h-12 px-6 rounded-xl font-bold group"
+            >
                <Phone className="mr-2 w-4 h-4 text-emerald-500" /> Hubungi Admin
             </Button>
          </div>
@@ -155,7 +164,16 @@ export default function TrackingPage() {
                     </div>
                  </div>
                  <div className="pt-2">
-                    <Button variant="secondary" className="w-full bg-blue-600 hover:bg-blue-700 text-white font-black h-12 shadow-xl shadow-blue-500/20">
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        const phone = (order.kurir?.no_telp || "081222333444").replace(/^0/, "62").replace(/\D/g, "");
+                        const msg = encodeURIComponent(`Halo Kurir RAVLaundry, saya pelanggan untuk pesanan #${order.kode_order}.`);
+                        window.open(`https://wa.me/${phone}?text=${msg}`, "_blank");
+                        toast.success("Membuka WhatsApp Kurir...");
+                      }}
+                      className="w-full bg-blue-600 hover:bg-blue-700 text-white font-black h-12 shadow-xl shadow-blue-500/20"
+                    >
                        <Phone className="mr-2 w-4 h-4" /> Hubungi Kurir
                     </Button>
                  </div>

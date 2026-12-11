@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
+import { toast } from "sonner";
 import { 
   CheckCircle2, 
   Clock, 
@@ -28,6 +29,18 @@ const stagger = {
 };
 
 export default function LandingPage() {
+  const navigate = useNavigate();
+
+  const scrollToServices = () => {
+    document.getElementById("services")?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  const handleCopyPromo = (kode: string) => {
+    navigator.clipboard?.writeText(kode);
+    localStorage.setItem("claimed_promo", kode);
+    toast.success(`Kode promo ${kode} disalin! Silakan gunakan saat checkout.`);
+  };
+
   const services = [
     { name: "Laundry Kiloan", price: "Rp 6.000/kg", icon: WashingMachine, color: "bg-blue-100 text-blue-600" },
     { name: "Cuci Satuan", price: "Mulai Rp 15.000", icon: CheckCircle2, color: "bg-indigo-100 text-indigo-600" },
@@ -75,7 +88,11 @@ export default function LandingPage() {
                   <ChevronRight className="ml-2 w-5 h-5" />
                 </Button>
               </Link>
-              <Button variant="outline" className="h-16 px-12 text-lg font-bold border-slate-200 text-slate-700 rounded-2xl hover:bg-slate-50 transition-all">
+              <Button
+                variant="outline"
+                onClick={scrollToServices}
+                className="h-16 px-12 text-lg font-bold border-slate-200 text-slate-700 rounded-2xl hover:bg-slate-50 transition-all"
+              >
                 Cek Harga
               </Button>
             </div>
@@ -129,7 +146,12 @@ export default function LandingPage() {
               <h4 className="text-lg font-bold text-slate-900">{service.name}</h4>
               <p className="text-blue-600 font-extrabold">{service.price}</p>
               <p className="text-sm text-slate-500">Pengerjaan cepat dan hasil maksimal dijamin bersih.</p>
-              <Button variant="ghost" size="sm" className="text-blue-600 hover:text-blue-700 font-bold">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => navigate(localStorage.getItem("token") ? "/order" : "/laundry-terdekat")}
+                className="text-blue-600 hover:text-blue-700 font-bold"
+              >
                 Detail Layanan <ChevronRight className="ml-1 w-4 h-4" />
               </Button>
             </motion.div>
@@ -143,7 +165,7 @@ export default function LandingPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-20 items-center">
             <div className="space-y-12">
               <div className="space-y-4">
-                <h2 className="text-blue-500 font-bold uppercase tracking-widest text-sm">Kenapa LaundryKu?</h2>
+                <h2 className="text-blue-500 font-bold uppercase tracking-widest text-sm">Kenapa RAVLaundry?</h2>
                 <h3 className="text-4xl md:text-5xl font-extrabold text-white leading-tight">Solusi Modern<br />Cucian Masa Kini</h3>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-8">
@@ -190,7 +212,16 @@ export default function LandingPage() {
           >
             <h2 className="text-4xl md:text-6xl font-black text-white px-4">Siap Mencuci Lebih Hemat & Nyaman?</h2>
             <p className="text-blue-50 text-lg max-w-2xl mx-auto opacity-80">
-              Dapatkan diskon 20% untuk order pertama Anda dengan kode promo <span className="font-mono bg-white/20 px-2 py-0.5 rounded text-white font-bold select-all">WELCOME20</span>. Bergabunglah dengan ribuan keluarga yang sudah beralih ke LaundryKu.
+              Dapatkan diskon 35% untuk order pertama Anda dengan kode promo{" "}
+              <button
+                type="button"
+                onClick={() => handleCopyPromo("PERTAMA35")}
+                className="font-mono bg-white/20 hover:bg-white/30 px-2.5 py-0.5 rounded text-white font-bold transition-colors cursor-pointer"
+                title="Klik untuk menyalin kode promo"
+              >
+                PERTAMA35
+              </button>
+              . Bergabunglah dengan ribuan keluarga yang sudah beralih ke RAVLaundry.
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
               <Link to="/register">

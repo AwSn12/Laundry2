@@ -40,7 +40,16 @@ function Navbar() {
           {/* Desktop Menu */}
           <div className="hidden md:flex items-center space-x-8">
             <Link to="/" className="text-sm font-semibold text-slate-500 hover:text-blue-600 transition-colors">Home</Link>
-            <Link to="/#services" className="text-sm font-semibold text-slate-500 hover:text-blue-600 transition-colors">Layanan</Link>
+            <button
+              type="button"
+              onClick={() => {
+                navigate("/");
+                setTimeout(() => document.getElementById("services")?.scrollIntoView({ behavior: "smooth" }), 80);
+              }}
+              className="text-sm font-semibold text-slate-500 hover:text-blue-600 transition-colors cursor-pointer"
+            >
+              Layanan
+            </button>
             <Link to="/laundry-terdekat" className="text-sm font-semibold text-slate-500 hover:text-blue-600 transition-colors flex items-center gap-1"><Navigation className="w-3.5 h-3.5" /> Terdekat</Link>
             {token ? (
               <>
@@ -151,33 +160,31 @@ export default function App() {
             <div>
               <h4 className="text-white font-semibold mb-4">Layanan</h4>
               <ul className="space-y-2 text-sm">
-                <li>Laundry Kiloan</li>
-                <li>Laundry Satuan</li>
-                <li>Laundry Sepatu</li>
-                <li>Laundry Karpet</li>
+                <li><Link to="/order" className="hover:text-white transition-colors">Laundry Kiloan</Link></li>
+                <li><Link to="/order" className="hover:text-white transition-colors">Laundry Satuan</Link></li>
+                <li><Link to="/order" className="hover:text-white transition-colors">Laundry Sepatu</Link></li>
+                <li><Link to="/order" className="hover:text-white transition-colors">Laundry Karpet</Link></li>
               </ul>
             </div>
             <div>
-              <h4 className="text-white font-semibold mb-4">Perusahaan</h4>
+              <h4 className="text-white font-semibold mb-4">Navigasi</h4>
               <ul className="space-y-2 text-sm">
-                <li>Tentang Kami</li>
-                <li>Kontak</li>
-                <li>Karir</li>
-                <li>Promo</li>
+                <li><Link to="/laundry-terdekat" className="hover:text-white transition-colors">Laundry Terdekat</Link></li>
+                <li><Link to="/dashboard" className="hover:text-white transition-colors">Dashboard & Promo</Link></li>
+                <li><Link to="/login" className="hover:text-white transition-colors">Masuk</Link></li>
+                <li><Link to="/register" className="hover:text-white transition-colors">Daftar</Link></li>
               </ul>
             </div>
             <div>
               <h4 className="text-white font-semibold mb-4">Bantuan</h4>
               <ul className="space-y-2 text-sm">
-                <li>FAQ</li>
-                <li>Syarat & Ketentuan</li>
-                <li>Kebijakan Privasi</li>
-                <li>Hubungi Admin</li>
+                <li><a href="https://wa.me/628123456789?text=Halo%20Admin%20RAVLaundry" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">Hubungi Admin (WhatsApp)</a></li>
+                <li><Link to="/laundry-terdekat" className="hover:text-white transition-colors">Cari Mitra Sekitar</Link></li>
               </ul>
             </div>
           </div>
           <div className="max-w-7xl mx-auto mt-12 pt-8 border-t border-slate-800 text-center text-xs">
-            <p>© 2026 LAUNDRYKU. All rights reserved. Dibuat dengan ❤️ untuk kenyamanan Anda.</p>
+            <p>© 2026 RAVLaundry. All rights reserved. Dibuat dengan ❤️ untuk kenyamanan Anda.</p>
           </div>
         </footer>
         <Toaster position="top-center" richColors />

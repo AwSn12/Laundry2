@@ -400,7 +400,7 @@ class _OrderScreenState extends State<OrderScreen> {
                   Expanded(
                     child: TextFormField(
                       controller: _promoCtrl,
-                      decoration: const InputDecoration(hintText: 'Masukkan kode promo (mis. RAV10)', prefixIcon: Icon(Icons.local_offer_outlined, color: AppTheme.primary)),
+                      decoration: const InputDecoration(hintText: 'Masukkan kode promo (mis. CUCIHEMAT10)', prefixIcon: Icon(Icons.local_offer_outlined, color: AppTheme.primary)),
                     ),
                   ),
                   const SizedBox(width: 8),

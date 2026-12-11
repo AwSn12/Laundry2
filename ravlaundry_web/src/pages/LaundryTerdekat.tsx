@@ -273,7 +273,7 @@ export default function LaundryTerdekat() {
                 </div>
 
                 {mitra.status_aktif && (
-                  <Link to="/order">
+                  <Link to={`/order?mitra=${mitra.id}`}>
                     <Button
                       className="w-full bg-slate-900 hover:bg-blue-600 text-white font-bold h-10 rounded-xl transition-all group-hover:bg-blue-600"
                       size="sm"

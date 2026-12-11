@@ -399,7 +399,7 @@ async function startServer() {
 
       // Check khusus_pengguna_baru
       if (promo.khusus_pengguna_baru) {
-        const user = await prisma.user.findUnique({ where: { id_user: req.user.id_user } });
+        const user = await prisma.user.findUnique({ where: { id_user: req.user.userId } });
         if (!user) return res.status(404).json({ error: "User tidak ditemukan." });
         const accountAgeDays = (now.getTime() - user.created_at.getTime()) / (1000 * 3600 * 24);
         if (accountAgeDays > 7) {

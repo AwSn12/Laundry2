@@ -13,8 +13,11 @@ import {
   WashingMachine,
   Navigation,
   Loader2,
+  Tag,
+  Copy,
 } from "lucide-react";
 import api from "@/lib/api";
+import { toast } from "sonner";
 import { motion } from "framer-motion";
 import { format } from "date-fns";
 import { id } from "date-fns/locale";
@@ -25,17 +28,38 @@ function formatRp(amount: number): string {
 }
 
 const STATUS_COLOR: Record<string, string> = {
+  "menunggu konfirmasi merchant": "bg-amber-100 text-amber-700",
   "menunggu pickup": "bg-orange-100 text-orange-600",
   "dijemput kurir": "bg-blue-100 text-blue-600",
+  "diterima laundry": "bg-cyan-100 text-cyan-700",
   "sedang dicuci": "bg-indigo-100 text-indigo-600",
+  "sedang dikeringkan": "bg-violet-100 text-violet-700",
   "sedang disetrika": "bg-purple-100 text-purple-600",
+  "siap dikirim": "bg-teal-100 text-teal-700",
+  "dalam pengantaran": "bg-sky-100 text-sky-600",
   selesai: "bg-emerald-100 text-emerald-600",
   diantar: "bg-sky-100 text-sky-600",
   "selesai diterima": "bg-slate-100 text-slate-500",
+  "ditolak merchant": "bg-red-100 text-red-600",
 };
+
+function formatPromoDesc(p: any): string {
+  if (!p) return "Potongan spesial untuk order Anda berikutnya.";
+  if (p.tipe_diskon === "nominal") {
+    return `Potongan langsung Rp ${Number(p.diskon).toLocaleString("id-ID")} untuk semua layanan.`;
+  }
+  if (p.tipe_diskon === "ongkir") {
+    return `Potongan ongkir Rp ${Number(p.diskon).toLocaleString("id-ID")} (${p.kategori_jarak || "semua jarak"}).`;
+  }
+  const maxText = p.max_diskon ? ` (maks. Rp ${Number(p.max_diskon).toLocaleString("id-ID")})` : "";
+  const extra = p.khusus_pengguna_baru ? " khusus pelanggan baru" : "";
+  return `Diskon ${p.diskon}%${maxText}${extra}.`;
+}
 
 export default function UserDashboard() {
   const [orders, setOrders] = useState<any[]>([]);
+  const [promos, setPromos] = useState<any[]>([]);
+  const [promoIndex, setPromoIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const user = JSON.parse(localStorage.getItem("user") || "null");
@@ -47,6 +71,7 @@ export default function UserDashboard() {
       return;
     }
     fetchOrders();
+    fetchPromos();
   }, []);
 
   const fetchOrders = async () => {
@@ -58,6 +83,30 @@ export default function UserDashboard() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const fetchPromos = async () => {
+    try {
+      const response = await api.get("/promos");
+      if (Array.isArray(response.data)) {
+        setPromos(response.data);
+      }
+    } catch (error) {
+      console.error("Failed to fetch promos", error);
+    }
+  };
+
+  const activePromo = promos[promoIndex] || {
+    kode_promo: "CUCIHEMAT10",
+    tipe_diskon: "nominal",
+    diskon: 10000,
+  };
+
+  const handleClaimPromo = (kode: string) => {
+    navigator.clipboard?.writeText(kode);
+    localStorage.setItem("claimed_promo", kode);
+    toast.success(`Promo ${kode} berhasil diklaim! Otomatis dipasang saat buat order.`);
+    navigate(`/order?promo=${encodeURIComponent(kode)}`);
   };
 
   const activeOrders = orders.filter((o) => o.status_order !== "selesai diterima");
@@ -104,19 +153,48 @@ export default function UserDashboard() {
 
       {/* Quick Actions */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {[
-          { label: "Buat Order", icon: Plus, href: "/order", bg: "bg-blue-600 text-white hover:bg-blue-700" },
-          { label: "Laundry Terdekat", icon: Navigation, href: "/laundry-terdekat", bg: "bg-slate-900 text-white hover:bg-slate-800" },
-          { label: "Lacak Pesanan", icon: MapPin, href: "#orders", bg: "bg-white border border-slate-200 text-slate-700 hover:border-blue-300" },
-          { label: "Riwayat", icon: History, href: "#history", bg: "bg-white border border-slate-200 text-slate-700 hover:border-blue-300" },
-        ].map((action, i) => (
-          <Link key={i} to={action.href}>
-            <button className={`w-full p-4 rounded-2xl flex flex-col items-center gap-2 font-bold text-sm transition-all shadow-sm ${action.bg}`}>
-              <action.icon className="w-5 h-5" />
-              {action.label}
-            </button>
-          </Link>
-        ))}
+        <button
+          type="button"
+          onClick={() => navigate("/order")}
+          className="w-full p-4 rounded-2xl flex flex-col items-center gap-2 font-bold text-sm transition-all shadow-sm bg-blue-600 text-white hover:bg-blue-700"
+        >
+          <Plus className="w-5 h-5" />
+          Buat Order
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate("/laundry-terdekat")}
+          className="w-full p-4 rounded-2xl flex flex-col items-center gap-2 font-bold text-sm transition-all shadow-sm bg-slate-900 text-white hover:bg-slate-800"
+        >
+          <Navigation className="w-5 h-5" />
+          Laundry Terdekat
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (activeOrders.length > 0) {
+              navigate(`/tracking/${activeOrders[0].kode_order}`);
+            } else {
+              document.getElementById("orders")?.scrollIntoView({ behavior: "smooth" });
+              toast.info("Belum ada order aktif untuk dilacak.");
+            }
+          }}
+          className="w-full p-4 rounded-2xl flex flex-col items-center gap-2 font-bold text-sm transition-all shadow-sm bg-white border border-slate-200 text-slate-700 hover:border-blue-300"
+        >
+          <MapPin className="w-5 h-5" />
+          Lacak Pesanan
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setShowHistory(true);
+            setTimeout(() => document.getElementById("history")?.scrollIntoView({ behavior: "smooth" }), 50);
+          }}
+          className="w-full p-4 rounded-2xl flex flex-col items-center gap-2 font-bold text-sm transition-all shadow-sm bg-white border border-slate-200 text-slate-700 hover:border-blue-300"
+        >
+          <History className="w-5 h-5" />
+          Riwayat
+        </button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -206,21 +284,48 @@ export default function UserDashboard() {
           <div className="bg-slate-900 rounded-[32px] p-8 text-white relative overflow-hidden group">
             <div className="absolute -top-10 -right-10 w-40 h-40 bg-blue-600 rounded-full blur-3xl opacity-30 group-hover:scale-150 transition-transform duration-700" />
             <div className="relative z-10 space-y-5">
-              <div className="inline-block px-3 py-1 bg-white/10 rounded-full text-xs font-bold uppercase tracking-widest text-blue-400">
-                Limited Promo
+              <div className="flex items-center justify-between">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-white/10 rounded-full text-xs font-bold uppercase tracking-widest text-blue-400">
+                  <Tag className="w-3 h-3" /> Promo Spesial
+                </div>
+                {promos.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setPromoIndex((i) => (i + 1) % promos.length)}
+                    className="text-xs font-bold text-slate-300 hover:text-white underline cursor-pointer"
+                  >
+                    Ganti ({promoIndex + 1}/{promos.length})
+                  </button>
+                )}
               </div>
               <h3 className="text-xl font-black tracking-tight leading-tight">
-                Diskon 30% Untuk Order Anda Berikutnya!
+                {activePromo.tipe_diskon === "nominal"
+                  ? `Hemat Rp ${Number(activePromo.diskon).toLocaleString("id-ID")} Langsung!`
+                  : activePromo.tipe_diskon === "ongkir"
+                  ? `Potongan Ongkir Rp ${Number(activePromo.diskon).toLocaleString("id-ID")}!`
+                  : `Diskon ${activePromo.diskon}% Untuk Order Anda!`}
               </h3>
               <p className="text-slate-400 text-xs leading-relaxed font-medium">
                 Gunakan kode{" "}
-                <span className="text-white font-mono font-bold bg-white/10 px-2 py-0.5 rounded select-all">
-                  SUMMER30
-                </span>{" "}
-                untuk order min. 5kg.
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(activePromo.kode_promo);
+                    toast.success(`Kode ${activePromo.kode_promo} disalin!`);
+                  }}
+                  className="inline-flex items-center gap-1 text-white font-mono font-bold bg-white/10 hover:bg-white/20 px-2 py-0.5 rounded transition-colors cursor-pointer"
+                >
+                  {activePromo.kode_promo}
+                  <Copy className="w-3 h-3" />
+                </button>{" "}
+                — {formatPromoDesc(activePromo)}
               </p>
-              <Button className="w-full bg-blue-600 hover:bg-blue-700 text-white font-black py-5">
-                Klaim Promo
+              <Button
+                type="button"
+                onClick={() => handleClaimPromo(activePromo.kode_promo)}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-black py-5"
+              >
+                Klaim & Pakai Promo
               </Button>
             </div>
           </div>

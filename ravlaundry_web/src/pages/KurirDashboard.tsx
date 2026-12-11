@@ -32,7 +32,7 @@ export default function KurirDashboard() {
       const response = await api.get("/orders");
       // For courier, filter relevant orders (menunggu pickup, dijemput, diantar)
       const relevant = response.data.filter((o: any) => 
-        ["menunggu pickup", "dijemput kurir", "selesai", "diantar"].includes(o.status_order)
+        ["menunggu pickup", "dijemput kurir", "siap dikirim", "dalam pengantaran", "selesai", "diantar"].includes(o.status_order)
       );
       setOrders(relevant);
     } catch (error) {
@@ -130,7 +130,23 @@ export default function KurirDashboard() {
                                     </div>
                                     <p className="font-bold text-slate-900">{order.user?.nama}</p>
                                  </div>
-                                 <Button size="sm" variant="outline" className="rounded-xl border-slate-200">Chat & Call</Button>
+                                 <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                       const rawPhone = order.user?.no_telp || "";
+                                       if (!rawPhone) {
+                                          toast.error("Nomor telepon pelanggan tidak tersedia");
+                                          return;
+                                       }
+                                       const phone = rawPhone.replace(/^0/, "62").replace(/\D/g, "");
+                                       const msg = encodeURIComponent(`Halo ${order.user?.nama || "Pelanggan"}, saya kurir RAVLaundry untuk pesanan #${order.kode_order}.`);
+                                       window.open(`https://wa.me/${phone}?text=${msg}`, "_blank");
+                                    }}
+                                    className="rounded-xl border-slate-200"
+                                 >
+                                    Chat & Call
+                                 </Button>
                               </div>
                            </div>
                         </div>
@@ -146,18 +162,26 @@ export default function KurirDashboard() {
                                  Serahkan ke Workshop <ChevronRight className="ml-2 w-5 h-5" />
                               </Button>
                            )}
-                           {order.status_order === "selesai" && (
-                              <Button onClick={() => updateStatus(order.id_order, "diantar", "Laundry bersih Anda sedang dalam perjalanan ke alamat tujuan.")} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-black h-14 rounded-2xl shadow-lg shadow-indigo-100">
+                           {(order.status_order === "selesai" || order.status_order === "siap dikirim") && (
+                              <Button onClick={() => updateStatus(order.id_order, "dalam pengantaran", "Laundry bersih Anda sedang dalam perjalanan ke alamat tujuan.")} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-black h-14 rounded-2xl shadow-lg shadow-indigo-100">
                                  Ambil & Antar Laundry <Truck className="ml-2 w-5 h-5" />
                               </Button>
                            )}
-                           {order.status_order === "diantar" && (
+                           {(order.status_order === "diantar" || order.status_order === "dalam pengantaran") && (
                               <Button onClick={() => updateStatus(order.id_order, "selesai diterima", "Paket telah diterima dengan baik. Terima kasih!")} className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-black h-14 rounded-2xl shadow-lg shadow-emerald-100">
                                  Selesaikan Pengantaran <Package className="ml-2 w-5 h-5" />
                               </Button>
                            )}
-                           <Button variant="ghost" className="h-14 w-14 rounded-2xl bg-slate-50 text-slate-400">
-                              <Camera className="w-5 h-5" />
+                           <Button
+                              variant="ghost"
+                              title="Buka Navigasi Google Maps"
+                              onClick={() => {
+                                 const targetAddr = order.status_order.includes("pickup") ? order.alamat_pickup : order.alamat_delivery;
+                                 window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(targetAddr || "Cikarang")}`, "_blank");
+                              }}
+                              className="h-14 w-14 rounded-2xl bg-slate-50 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
+                           >
+                              <Navigation className="w-5 h-5" />
                            </Button>
                         </div>
                      </div>

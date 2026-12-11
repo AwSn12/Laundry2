@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { PrismaClient } from '@prisma/client';
 const prisma = new PrismaClient();
 
@@ -5,12 +6,13 @@ async function main() {
   const now = new Date();
   const nextYear = new Date(new Date().setFullYear(new Date().getFullYear() + 1));
 
-  // 1. Promo RAV10 (Nominal 10k)
-  await prisma.promo.upsert({
-    where: { kode_promo: 'RAV10' },
-    update: {},
-    create: {
-      kode_promo: 'RAV10',
+  // Bersihkan promo lama agar hanya kode promo Indonesia terbaru yang aktif
+  await prisma.promo.deleteMany({});
+
+  // 1. Promo CUCIHEMAT10 (Potongan nominal Rp 10.000)
+  await prisma.promo.create({
+    data: {
+      kode_promo: 'CUCIHEMAT10',
       tipe_diskon: 'nominal',
       diskon: 10000,
       tanggal_mulai: now,
@@ -19,12 +21,10 @@ async function main() {
     },
   });
 
-  // 2. Promo WEEKLY5 (Persen 5%, max 20k)
-  await prisma.promo.upsert({
-    where: { kode_promo: 'WEEKLY5' },
-    update: {},
-    create: {
-      kode_promo: 'WEEKLY5',
+  // 2. Promo RUTIN5 (Diskon 5%, maks Rp 20.000)
+  await prisma.promo.create({
+    data: {
+      kode_promo: 'RUTIN5',
       tipe_diskon: 'persen',
       diskon: 5,
       max_diskon: 20000,
@@ -34,12 +34,10 @@ async function main() {
     },
   });
 
-  // 3. Promo WEEKLY10 (Persen 10%, max 35k)
-  await prisma.promo.upsert({
-    where: { kode_promo: 'WEEKLY10' },
-    update: {},
-    create: {
-      kode_promo: 'WEEKLY10',
+  // 3. Promo BERKAH10 (Diskon 10%, maks Rp 35.000)
+  await prisma.promo.create({
+    data: {
+      kode_promo: 'BERKAH10',
       tipe_diskon: 'persen',
       diskon: 10,
       max_diskon: 35000,
@@ -49,12 +47,10 @@ async function main() {
     },
   });
 
-  // 4. Promo WEEKLY15 (Persen 15%, max 50k)
-  await prisma.promo.upsert({
-    where: { kode_promo: 'WEEKLY15' },
-    update: {},
-    create: {
-      kode_promo: 'WEEKLY15',
+  // 4. Promo JUMATBERKAH (Diskon 15%, maks Rp 50.000)
+  await prisma.promo.create({
+    data: {
+      kode_promo: 'JUMATBERKAH',
       tipe_diskon: 'persen',
       diskon: 15,
       max_diskon: 50000,
@@ -64,12 +60,10 @@ async function main() {
     },
   });
 
-  // 5. Promo NEWBIE35 (Persen 35%, khusus pengguna baru)
-  await prisma.promo.upsert({
-    where: { kode_promo: 'NEWBIE35' },
-    update: {},
-    create: {
-      kode_promo: 'NEWBIE35',
+  // 5. Promo PERTAMA35 (Diskon 35%, khusus pelanggan baru < 7 hari)
+  await prisma.promo.create({
+    data: {
+      kode_promo: 'PERTAMA35',
       tipe_diskon: 'persen',
       diskon: 35,
       khusus_pengguna_baru: true,
@@ -79,17 +73,14 @@ async function main() {
     },
   });
 
-  // 6. Promo KARPET30 (Persen 30%, max 120k, khusus layanan karpet)
-  // Cari ID layanan yang namanya mengandung kata 'karpet'
+  // 6. Promo KARPET30 (Diskon 30%, maks Rp 120.000, khusus layanan karpet)
   const layananKarpet = await prisma.layanan.findFirst({
-    where: { nama_layanan: { contains: 'karpet' } }
+    where: { nama_layanan: { contains: 'karpet', mode: 'insensitive' } }
   });
 
   if (layananKarpet) {
-    await prisma.promo.upsert({
-      where: { kode_promo: 'KARPET30' },
-      update: {},
-      create: {
+    await prisma.promo.create({
+      data: {
         kode_promo: 'KARPET30',
         tipe_diskon: 'persen',
         diskon: 30,
@@ -100,17 +91,15 @@ async function main() {
         status_promo: true,
       },
     });
-    console.log('✅ Promo KARPET30 seeded successfully!');
+    console.log('✅ Promo KARPET30 berhasil ditambahkan!');
   } else {
     console.warn('⚠️ Layanan "Karpet" tidak ditemukan di database. Promo KARPET30 dilewati.');
   }
 
-  // 7. Promo Ongkir ONGKIR3K (Jarak Dekat <= 2 km)
-  await prisma.promo.upsert({
-    where: { kode_promo: 'ONGKIR3K' },
-    update: {},
-    create: {
-      kode_promo: 'ONGKIR3K',
+  // 7. Promo Ongkir ONGKIRDEKAT (Potongan ongkir Rp 3.000, jarak <= 2 km)
+  await prisma.promo.create({
+    data: {
+      kode_promo: 'ONGKIRDEKAT',
       tipe_diskon: 'ongkir',
       diskon: 3000,
       kategori_jarak: 'dekat',
@@ -120,12 +109,10 @@ async function main() {
     },
   });
 
-  // 8. Promo Ongkir ONGKIR5K (Jarak Menengah 2 - 5 km)
-  await prisma.promo.upsert({
-    where: { kode_promo: 'ONGKIR5K' },
-    update: {},
-    create: {
-      kode_promo: 'ONGKIR5K',
+  // 8. Promo Ongkir ONGKIRHEMAT (Potongan ongkir Rp 5.000, jarak 2 - 5 km)
+  await prisma.promo.create({
+    data: {
+      kode_promo: 'ONGKIRHEMAT',
       tipe_diskon: 'ongkir',
       diskon: 5000,
       kategori_jarak: 'menengah',
@@ -135,12 +122,10 @@ async function main() {
     },
   });
 
-  // 9. Promo Ongkir ONGKIR10K (Jarak Jauh > 5 km)
-  await prisma.promo.upsert({
-    where: { kode_promo: 'ONGKIR10K' },
-    update: {},
-    create: {
-      kode_promo: 'ONGKIR10K',
+  // 9. Promo Ongkir BEBASONGKIR (Potongan ongkir Rp 10.000, jarak > 5 km)
+  await prisma.promo.create({
+    data: {
+      kode_promo: 'BEBASONGKIR',
       tipe_diskon: 'ongkir',
       diskon: 10000,
       kategori_jarak: 'jauh',
@@ -150,7 +135,7 @@ async function main() {
     },
   });
 
-  console.log('✅ Semua promo berhasil ditambahkan ke database!');
+  console.log('✅ Semua 9 promo Indonesia berhasil ditambahkan ke database!');
 }
 
 main()
