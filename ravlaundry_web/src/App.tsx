@@ -20,6 +20,21 @@ function Navbar() {
   const user = JSON.parse(localStorage.getItem("user") || "null");
   const navigate = useNavigate();
 
+  const normalizedRole = (() => {
+    const raw = (user?.role_key || user?.role || "").toString().toUpperCase();
+    if (raw === "ADMIN" || raw === "SUPER_ADMIN") return "super_admin";
+    if (raw === "MERCHANT" || raw === "ADMIN_LAUNDRY") return "merchant";
+    if (raw === "KURIR" || raw === "COURIER") return "courier";
+    return "customer";
+  })();
+
+  const dashboardPath =
+    normalizedRole === "super_admin"
+      ? "/admin"
+      : normalizedRole === "courier"
+        ? "/kurir"
+        : "/dashboard";
+
   const handleLogout = () => {
     localStorage.removeItem("token");
     localStorage.removeItem("user");
@@ -54,7 +69,7 @@ function Navbar() {
             {token ? (
               <>
                 <Link 
-                  to={user?.role === "ADMIN" ? "/admin" : user?.role === "KURIR" ? "/kurir" : "/dashboard"} 
+                  to={dashboardPath} 
                   className="text-sm font-semibold text-slate-500 hover:text-blue-600 transition-colors"
                 >
                   Dashboard
@@ -62,7 +77,9 @@ function Navbar() {
                 <div className="flex items-center space-x-4 ml-4 pl-4 border-l border-slate-200">
                   <div className="flex flex-col items-end mr-2">
                     <span className="text-xs font-bold text-slate-900 leading-none">{user?.nama}</span>
-                    <span className="text-[10px] font-bold text-blue-600 tracking-wider uppercase">{user?.role}</span>
+                    <span className="text-[10px] font-bold text-blue-600 tracking-wider uppercase">
+                      {normalizedRole.replace("_", " ")}
+                    </span>
                   </div>
                   <div className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center shadow-md shadow-blue-100">
                     <span className="text-sm font-bold text-white uppercase">{user?.nama?.substring(0,2)}</span>

@@ -5,6 +5,20 @@ import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import dotenv from "dotenv";
+import {
+  normalizeRole,
+  isSuperAdmin,
+  isMerchant,
+  isCourier,
+  isCustomer,
+  requireRoles,
+  sanitizeUser,
+  MERCHANT_ALLOWED_STATUSES,
+  KURIR_ALLOWED_STATUSES,
+  SUPER_ADMIN_ALLOWED_STATUSES,
+  CUSTOMER_CANCELLABLE_FROM,
+} from "./lib/rbac.js";
+import { logAudit, getClientIp } from "./lib/audit.js";
 
 dotenv.config();
 
@@ -14,28 +28,36 @@ const __dirname = path.dirname(__filename);
 const prisma = new PrismaClient();
 const JWT_SECRET = process.env.JWT_SECRET || "super-secret-laundry-key";
 
-// ─── Helper: role check (kompatibel ADMIN & SUPER_ADMIN) ─────────────────────
-const isSuperAdmin = (role?: string) => role === "ADMIN" || role === "SUPER_ADMIN";
+const DEFAULT_SYSTEM_SETTINGS: Record<string, { value: string; description: string }> = {
+  platform_commission_percent: {
+    value: "10",
+    description: "Persentase komisi platform dari transaksi laundry (%)",
+  },
+  delivery_fee_per_km: {
+    value: "5000",
+    description: "Tarif ongkos kirim per kilometer (Rp)",
+  },
+  courier_commission_percent: {
+    value: "80",
+    description: "Persentase ongkir yang menjadi pendapatan kurir (%)",
+  },
+  min_order_kg: {
+    value: "1",
+    description: "Berat minimal pesanan laundry (Kg)",
+  },
+};
 
-const MERCHANT_ALLOWED_STATUSES = [
-  "menunggu pickup",
-  "ditolak merchant",
-  "sedang dicuci",
-  "sedang dikeringkan",
-  "sedang disetrika",
-  "siap dikirim",
-];
-
-const KURIR_ALLOWED_STATUSES = [
-  "dijemput kurir",
-  "diterima laundry",
-  "dalam pengantaran",
-  "selesai diterima",
-  "diantar",
-  "selesai",
-];
-
-const SUPER_ADMIN_ALLOWED_STATUSES = ["dibatalkan"];
+async function getDeliveryFeePerKm(): Promise<number> {
+  try {
+    const setting = await (prisma as any).systemSetting.findUnique({
+      where: { key: "delivery_fee_per_km" },
+    });
+    const parsed = setting ? Number(setting.value) : NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 5000;
+  } catch {
+    return 5000;
+  }
+}
 
 // ─── Helper: generate kode order ────────────────────────────────────────────
 function generateKodeOrder(): string {
@@ -141,7 +163,10 @@ async function startServer() {
     if (!token) return res.status(401).json({ error: "Access denied. Token tidak ditemukan." });
     jwt.verify(token, JWT_SECRET, (err: any, user: any) => {
       if (err) return res.status(403).json({ error: "Token tidak valid atau sudah kedaluwarsa." });
-      req.user = user;
+      req.user = {
+        ...user,
+        roleKey: normalizeRole(user.role),
+      };
       next();
     });
   };
@@ -250,13 +275,24 @@ async function startServer() {
       if ((user as any).status_aktif === false) return res.status(403).json({ error: "Akun Anda dinonaktifkan oleh Admin." });
       const validPassword = await bcrypt.compare(password, user.password);
       if (!validPassword) return res.status(401).json({ error: "Email/username atau password salah." });
-      const token = jwt.sign({ userId: user.id_user, role: user.role }, JWT_SECRET, { expiresIn: "7d" });
+      const roleKey = normalizeRole(user.role);
+      const token = jwt.sign({ userId: user.id_user, role: user.role, roleKey }, JWT_SECRET, { expiresIn: "7d" });
+      await logAudit(prisma, {
+        userId: user.id_user,
+        role: user.role,
+        action: "AUTH_LOGIN",
+        entity: "user",
+        entityId: user.id_user,
+        detail: `Login berhasil (${roleKey})`,
+        ipAddress: getClientIp(req),
+      });
       res.json({
         token,
         user: { 
           id: user.id_user, 
           nama: user.nama, 
           role: user.role, 
+          role_key: roleKey,
           email: user.email, 
           noTelp: user.no_telp, 
           alamat: user.alamat, 
@@ -272,6 +308,183 @@ async function startServer() {
 
   app.post("/api/auth/login", loginHandler);
   app.post("/api/login", loginHandler);
+
+  // GET /api/auth/me — Profil akun aktif (tanpa password)
+  app.get("/api/auth/me", authenticateToken, async (req: any, res) => {
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id_user: req.user.userId },
+        include: { mitra: true, addresses: { orderBy: [{ is_default: "desc" }, { created_at: "desc" }] } } as any,
+      });
+      if (!user) return res.status(404).json({ error: "User tidak ditemukan." });
+      res.json(sanitizeUser(user));
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // PUT /api/auth/profile — Perbarui profil akun sendiri
+  app.put("/api/auth/profile", authenticateToken, async (req: any, res) => {
+    try {
+      const { nama, no_telp, alamat, foto_profil } = req.body;
+      const updateData: any = {};
+      if (nama !== undefined && String(nama).trim().length > 0) updateData.nama = String(nama).trim();
+      if (no_telp !== undefined) updateData.no_telp = String(no_telp).trim();
+      if (alamat !== undefined) updateData.alamat = String(alamat).trim();
+      if (foto_profil !== undefined) updateData.foto_profil = foto_profil;
+
+      const updated = await prisma.user.update({
+        where: { id_user: req.user.userId },
+        data: updateData,
+        include: { mitra: true },
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "PROFILE_UPDATED",
+        entity: "user",
+        entityId: req.user.userId,
+        detail: "Profil akun diperbarui",
+        ipAddress: getClientIp(req),
+      });
+
+      res.json(sanitizeUser(updated));
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // PUT /api/auth/password — Ubah password akun sendiri
+  app.put("/api/auth/password", authenticateToken, async (req: any, res) => {
+    try {
+      const { current_password, new_password } = req.body;
+      if (!current_password || !new_password) {
+        return res.status(400).json({ error: "Password lama dan password baru wajib diisi." });
+      }
+      if (String(new_password).length < 6) {
+        return res.status(400).json({ error: "Password baru minimal 6 karakter." });
+      }
+      const user = await prisma.user.findUnique({ where: { id_user: req.user.userId } });
+      if (!user) return res.status(404).json({ error: "User tidak ditemukan." });
+
+      const valid = await bcrypt.compare(current_password, user.password);
+      if (!valid) return res.status(401).json({ error: "Password lama tidak sesuai." });
+
+      const hashedPassword = await bcrypt.hash(new_password, 10);
+      await prisma.user.update({
+        where: { id_user: req.user.userId },
+        data: { password: hashedPassword },
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "PASSWORD_CHANGED",
+        entity: "user",
+        entityId: req.user.userId,
+        detail: "Password akun berhasil diubah",
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({ message: "Password berhasil diperbarui." });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // USER MULTI-ADDRESS ROUTES (CRUD Terisolasi per id_user)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  app.get("/api/addresses", authenticateToken, async (req: any, res) => {
+    try {
+      const addresses = await (prisma as any).userAddress.findMany({
+        where: { id_user: req.user.userId },
+        orderBy: [{ is_default: "desc" }, { created_at: "desc" }],
+      });
+      res.json(addresses);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/addresses", authenticateToken, async (req: any, res) => {
+    try {
+      const { label, alamat_lengkap, latitude, longitude, catatan, is_default } = req.body;
+      if (!alamat_lengkap || String(alamat_lengkap).trim().length === 0) {
+        return res.status(400).json({ error: "alamat_lengkap wajib diisi." });
+      }
+      if (is_default) {
+        await (prisma as any).userAddress.updateMany({
+          where: { id_user: req.user.userId },
+          data: { is_default: false },
+        });
+      }
+      const created = await (prisma as any).userAddress.create({
+        data: {
+          id_user: req.user.userId,
+          label: label || "Rumah",
+          alamat_lengkap: String(alamat_lengkap).trim(),
+          latitude: latitude !== undefined ? Number(latitude) : 0,
+          longitude: longitude !== undefined ? Number(longitude) : 0,
+          catatan: catatan || null,
+          is_default: Boolean(is_default),
+        },
+      });
+      res.status(201).json(created);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.put("/api/addresses/:id", authenticateToken, async (req: any, res) => {
+    try {
+      const idAlamat = parseInt(req.params.id);
+      const existing = await (prisma as any).userAddress.findUnique({ where: { id_alamat: idAlamat } });
+      if (!existing) return res.status(404).json({ error: "Alamat tidak ditemukan." });
+      if (existing.id_user !== req.user.userId) {
+        return res.status(403).json({ error: "Akses ditolak. Alamat ini bukan milik Anda." });
+      }
+
+      const { label, alamat_lengkap, latitude, longitude, catatan, is_default } = req.body;
+      if (is_default === true) {
+        await (prisma as any).userAddress.updateMany({
+          where: { id_user: req.user.userId },
+          data: { is_default: false },
+        });
+      }
+      const updated = await (prisma as any).userAddress.update({
+        where: { id_alamat: idAlamat },
+        data: {
+          ...(label !== undefined ? { label } : {}),
+          ...(alamat_lengkap !== undefined ? { alamat_lengkap } : {}),
+          ...(latitude !== undefined ? { latitude: Number(latitude) } : {}),
+          ...(longitude !== undefined ? { longitude: Number(longitude) } : {}),
+          ...(catatan !== undefined ? { catatan } : {}),
+          ...(typeof is_default === "boolean" ? { is_default } : {}),
+        },
+      });
+      res.json(updated);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.delete("/api/addresses/:id", authenticateToken, async (req: any, res) => {
+    try {
+      const idAlamat = parseInt(req.params.id);
+      const existing = await (prisma as any).userAddress.findUnique({ where: { id_alamat: idAlamat } });
+      if (!existing) return res.status(404).json({ error: "Alamat tidak ditemukan." });
+      if (existing.id_user !== req.user.userId) {
+        return res.status(403).json({ error: "Akses ditolak. Alamat ini bukan milik Anda." });
+      }
+      await (prisma as any).userAddress.delete({ where: { id_alamat: idAlamat } });
+      res.json({ message: "Alamat berhasil dihapus." });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
 
   // ═══════════════════════════════════════════════════════════════════════════
   // LAYANAN ROUTES
@@ -335,7 +548,7 @@ async function startServer() {
         return res.json(orders.map(formatOrder));
       }
 
-      if (role === "KURIR") {
+      if (isCourier(role)) {
         const kurirStatuses = [
           "menunggu pickup",
           "dijemput kurir",
@@ -357,7 +570,7 @@ async function startServer() {
         return res.json(orders.map(formatOrder));
       }
 
-      if (role === "MERCHANT") {
+      if (isMerchant(role)) {
         const userMitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: userId } });
         if (!userMitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
         const orders = await prisma.order.findMany({
@@ -401,8 +614,14 @@ async function startServer() {
 
       if (!order) return res.status(404).json({ error: "Order tidak ditemukan." });
 
-      if (role === "USER" && order.id_user !== userId) {
+      if (isCustomer(role) && order.id_user !== userId) {
         return res.status(403).json({ error: "Akses ditolak." });
+      }
+      if (isMerchant(role)) {
+        const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: userId } });
+        if (!mitra || order.id_mitra !== mitra.id) {
+          return res.status(403).json({ error: "Akses ditolak. Pesanan ini bukan milik mitra Anda." });
+        }
       }
 
       res.json(formatOrder(order));
@@ -521,7 +740,8 @@ async function startServer() {
       let ongkir = 0;
       let jarakKm = 0;
 
-      // Hitung Ongkir
+      // Hitung Ongkir (dinamis dari system_settings, default Rp 5.000/km)
+      const feePerKm = await getDeliveryFeePerKm();
       const idMitra = id_mitra || layanan.id_mitra;
       if (idMitra && pickup_latitude && pickup_longitude) {
         const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id: Number(idMitra) } });
@@ -530,7 +750,7 @@ async function startServer() {
             Number(pickup_latitude), Number(pickup_longitude),
             Number(mitra.latitude), Number(mitra.longitude)
           );
-          ongkir = jarakKm * 5000;
+          ongkir = jarakKm * feePerKm;
         }
       }
       
@@ -620,7 +840,7 @@ async function startServer() {
         data: {
           id_order: order.id_order,
           metode_pembayaran: metode_pembayaran || "BAYAR DI TEMPAT",
-          jumlah: 0,
+          jumlah: total_bayar,
           status_pembayaran: "belum bayar",
         },
       });
@@ -631,6 +851,16 @@ async function startServer() {
           status_tracking: "Order Dibuat",
           keterangan: "Pesanan Anda telah berhasil dibuat dan sedang menunggu konfirmasi merchant.",
         },
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "ORDER_CREATED",
+        entity: "order",
+        entityId: order.id_order,
+        detail: `Kode ${order.kode_order}, total Rp ${Math.round(total_bayar)}`,
+        ipAddress: getClientIp(req),
       });
 
       res.json(formatOrder({ ...order, tracking: [tracking] }));
@@ -646,8 +876,8 @@ async function startServer() {
       const { status_order, keterangan } = req.body;
       const { userId, role } = req.user;
 
-      if (!isSuperAdmin(role) && role !== "KURIR" && role !== "MERCHANT") {
-        return res.status(403).json({ error: "Hanya Super Admin, Kurir, atau Merchant yang dapat mengubah status." });
+      if (!isSuperAdmin(role) && !isCourier(role) && !isMerchant(role) && !isCustomer(role)) {
+        return res.status(403).json({ error: "Akses ditolak." });
       }
       if (!status_order) {
         return res.status(400).json({ error: "status_order wajib diisi." });
@@ -661,7 +891,19 @@ async function startServer() {
 
       const updateData: any = { status_order };
 
-      if (role === "MERCHANT") {
+      if (isCustomer(role)) {
+        if (existingOrder.id_user !== userId) {
+          return res.status(403).json({ error: "Akses ditolak. Pesanan bukan milik Anda." });
+        }
+        if (status_order !== "dibatalkan") {
+          return res.status(403).json({ error: "Pelanggan hanya dapat membatalkan pesanan." });
+        }
+        if (!CUSTOMER_CANCELLABLE_FROM.includes(existingOrder.status_order)) {
+          return res.status(400).json({
+            error: "Pesanan tidak dapat dibatalkan karena sudah dalam proses penjemputan/pencucian.",
+          });
+        }
+      } else if (isMerchant(role)) {
         const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: userId } });
         if (!mitra || existingOrder.id_mitra !== mitra.id) {
           return res.status(403).json({ error: "Akses ditolak. Pesanan ini bukan milik mitra laundry Anda." });
@@ -671,7 +913,7 @@ async function startServer() {
             error: "Merchant hanya dapat mengonfirmasi pesanan dan memperbarui tahap proses laundry.",
           });
         }
-      } else if (role === "KURIR") {
+      } else if (isCourier(role)) {
         if (!KURIR_ALLOWED_STATUSES.includes(status_order)) {
           return res.status(403).json({
             error: "Kurir hanya dapat memperbarui status penjemputan dan pengantaran.",
@@ -685,6 +927,8 @@ async function startServer() {
             error: "Super Admin hanya dapat melakukan intervensi pembatalan pesanan (dibatalkan), bukan proses operasional harian merchant.",
           });
         }
+      } else {
+        return res.status(403).json({ error: "Peran tidak dikenali." });
       }
 
       await prisma.order.update({
@@ -698,6 +942,16 @@ async function startServer() {
           status_tracking: status_order,
           keterangan: keterangan || `Status pesanan diperbarui menjadi: ${status_order}`,
         },
+      });
+
+      await logAudit(prisma, {
+        userId,
+        role,
+        action: "ORDER_STATUS_UPDATED",
+        entity: "order",
+        entityId: orderId,
+        detail: `${existingOrder.status_order} -> ${status_order}`,
+        ipAddress: getClientIp(req),
       });
 
       const updatedOrder = await prisma.order.findUnique({
@@ -736,7 +990,7 @@ async function startServer() {
         return res.status(404).json({ error: "Pesanan tidak ditemukan." });
       }
 
-      if (role === "USER") {
+      if (isCustomer(role)) {
         if (order.id_user !== userId) {
           return res.status(403).json({ error: "Akses ditolak. Pesanan bukan milik Anda." });
         }
@@ -797,6 +1051,16 @@ async function startServer() {
             },
           });
         }
+
+        await logAudit(prisma, {
+          userId,
+          role,
+          action: "PAYMENT_VERIFIED",
+          entity: "payment",
+          entityId: orderId,
+          detail: `Status pembayaran diubah ke ${targetStatus}`,
+          ipAddress: getClientIp(req),
+        });
       } else {
         return res.status(403).json({ error: "Hanya Pelanggan atau Super Admin yang dapat memperbarui pembayaran." });
       }
@@ -880,7 +1144,7 @@ async function startServer() {
   app.post("/api/kurir/lokasi", authenticateToken, async (req: any, res) => {
     try {
       const { role, userId } = req.user;
-      if (role !== "KURIR" && role !== "ADMIN") {
+      if (!isCourier(role) && !isSuperAdmin(role)) {
         return res.status(403).json({ error: "Hanya Kurir yang dapat mengirim lokasi." });
       }
       const { latitude, longitude, id_order } = req.body;
@@ -1222,45 +1486,58 @@ async function startServer() {
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  app.get("/api/admin/users", authenticateToken, async (req: any, res) => {
+  app.get("/api/admin/users", authenticateToken, requireRoles("super_admin"), async (req: any, res) => {
     try {
-      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
-      const users = await prisma.user.findMany({ where: { role: "USER" } });
-      res.json(users);
+      const users = await prisma.user.findMany({ where: { role: { in: ["USER", "CUSTOMER", "customer"] } } });
+      res.json(users.map(sanitizeUser));
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  app.patch("/api/admin/users/:id/status", authenticateToken, async (req: any, res) => {
+  app.patch("/api/admin/users/:id/status", authenticateToken, requireRoles("super_admin"), async (req: any, res) => {
     try {
-      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const { id } = req.params;
       const { status_aktif } = req.body;
       await prisma.user.update({ where: { id_user: parseInt(id) }, data: { status_aktif } as any });
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "USER_STATUS_UPDATED",
+        entity: "user",
+        entityId: id,
+        detail: `status_aktif=${status_aktif}`,
+        ipAddress: getClientIp(req),
+      });
       res.json({ message: "Status user diperbarui." });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  app.get("/api/admin/kurirs", authenticateToken, async (req: any, res) => {
+  app.get("/api/admin/kurirs", authenticateToken, requireRoles("super_admin"), async (req: any, res) => {
     try {
-      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
-      const kurirs = await prisma.user.findMany({ where: { role: "KURIR" } });
-      res.json(kurirs);
+      const kurirs = await prisma.user.findMany({ where: { role: { in: ["KURIR", "COURIER", "courier"] } } });
+      res.json(kurirs.map(sanitizeUser));
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  app.patch("/api/admin/kurirs/:id/status", authenticateToken, async (req: any, res) => {
+  app.patch("/api/admin/kurirs/:id/status", authenticateToken, requireRoles("super_admin"), async (req: any, res) => {
     try {
-      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const { id } = req.params;
       const { status_aktif } = req.body;
       await prisma.user.update({ where: { id_user: parseInt(id) }, data: { status_aktif } as any });
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "COURIER_STATUS_UPDATED",
+        entity: "user",
+        entityId: id,
+        detail: `status_aktif=${status_aktif}`,
+        ipAddress: getClientIp(req),
+      });
       res.json({ message: "Status kurir diperbarui." });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  app.get("/api/admin/merchants", authenticateToken, async (req: any, res) => {
+  app.get("/api/admin/merchants", authenticateToken, requireRoles("super_admin"), async (req: any, res) => {
     try {
-      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const merchants = await (prisma as any).mitraLaundry.findMany({
         include: { user: { select: { email: true, no_telp: true, status_aktif: true } } }
       });
@@ -1268,23 +1545,100 @@ async function startServer() {
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  app.patch("/api/admin/merchants/:id/status", authenticateToken, async (req: any, res) => {
+  app.patch("/api/admin/merchants/:id/status", authenticateToken, requireRoles("super_admin"), async (req: any, res) => {
     try {
-      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const { id } = req.params;
       const { status_aktif } = req.body;
       await (prisma as any).mitraLaundry.update({ where: { id: parseInt(id) }, data: { status_aktif } });
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "MERCHANT_STATUS_UPDATED",
+        entity: "merchant",
+        entityId: id,
+        detail: `status_aktif=${status_aktif}`,
+        ipAddress: getClientIp(req),
+      });
       res.json({ message: "Status merchant diperbarui." });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  app.patch("/api/admin/merchants/:id/verify", authenticateToken, async (req: any, res) => {
+  app.patch("/api/admin/merchants/:id/verify", authenticateToken, requireRoles("super_admin"), async (req: any, res) => {
     try {
-      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const { id } = req.params;
       const { status_verifikasi } = req.body;
       await (prisma as any).mitraLaundry.update({ where: { id: parseInt(id) }, data: { status_verifikasi } });
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "MERCHANT_VERIFIED",
+        entity: "merchant",
+        entityId: id,
+        detail: `status_verifikasi=${status_verifikasi}`,
+        ipAddress: getClientIp(req),
+      });
       res.json({ message: "Verifikasi merchant diperbarui." });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // SYSTEM SETTINGS & AUDIT LOGS (Super Admin)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  app.get("/api/settings", async (_req, res) => {
+    try {
+      const rows = await (prisma as any).systemSetting.findMany();
+      const map: Record<string, { value: string; description: string | null }> = {};
+      for (const [k, def] of Object.entries(DEFAULT_SYSTEM_SETTINGS)) {
+        map[k] = { value: def.value, description: def.description };
+      }
+      for (const r of rows) {
+        map[r.key] = { value: r.value, description: r.description ?? map[r.key]?.description ?? null };
+      }
+      res.json(map);
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.put("/api/admin/settings", authenticateToken, requireRoles("super_admin"), async (req: any, res) => {
+    try {
+      const entries = Object.entries(req.body || {});
+      if (entries.length === 0) {
+        return res.status(400).json({ error: "Data pengaturan tidak boleh kosong." });
+      }
+      for (const [key, rawVal] of entries) {
+        const value = typeof rawVal === "object" && rawVal !== null ? String((rawVal as any).value) : String(rawVal);
+        const description =
+          typeof rawVal === "object" && rawVal !== null && (rawVal as any).description
+            ? String((rawVal as any).description)
+            : DEFAULT_SYSTEM_SETTINGS[key]?.description || null;
+        await (prisma as any).systemSetting.upsert({
+          where: { key },
+          update: { value, ...(description ? { description } : {}) },
+          create: { key, value, description },
+        });
+      }
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "SETTINGS_UPDATED",
+        entity: "system_setting",
+        detail: `Updated keys: ${entries.map(([k]) => k).join(", ")}`,
+        ipAddress: getClientIp(req),
+      });
+      res.json({ message: "Pengaturan sistem berhasil disimpan." });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.get("/api/admin/audit-logs", authenticateToken, requireRoles("super_admin"), async (req: any, res) => {
+    try {
+      const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || "50"))));
+      const entity = req.query.entity ? String(req.query.entity) : undefined;
+      const logs = await (prisma as any).auditLog.findMany({
+        where: entity ? { entity } : undefined,
+        orderBy: { created_at: "desc" },
+        take: limit,
+      });
+      res.json(logs);
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 

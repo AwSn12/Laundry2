@@ -23,6 +23,7 @@ model User {
   notifikasi   Notifikasi[]
   ulasan       Ulasan[]
   mitra        MitraLaundry?
+  addresses    UserAddress[]
 
   @@map("users")
 }
@@ -179,4 +180,43 @@ model Ulasan {
   order          Order     @relation(fields: [id_order], references: [id_order])
 
   @@map("reviews")
+}
+
+model UserAddress {
+  id_alamat      Int      @id @default(autoincrement())
+  id_user        Int
+  label          String   @default("Rumah")
+  alamat_lengkap String
+  latitude       Float    @default(0)
+  longitude      Float    @default(0)
+  catatan        String?
+  is_default     Boolean  @default(false)
+  created_at     DateTime @default(now())
+
+  user           User     @relation(fields: [id_user], references: [id_user], onDelete: Cascade)
+
+  @@map("user_addresses")
+}
+
+model SystemSetting {
+  key         String   @id
+  value       String
+  description String?
+  updated_at  DateTime @default(now()) @updatedAt
+
+  @@map("system_settings")
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  id_user    Int?
+  role       String?
+  action     String
+  entity     String
+  entity_id  String?
+  detail     String?
+  ip_address String?
+  created_at DateTime @default(now())
+
+  @@map("audit_logs")
 }
