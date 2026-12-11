@@ -140,6 +140,31 @@ export default function UserDashboard() {
     }
   };
 
+  const handlePayMidtrans = async (order: any) => {
+    try {
+      const res = await api.post(`/orders/${order.id_order}/midtrans/snap`);
+      const redirectUrl = res.data?.redirect_url;
+      if (redirectUrl) {
+        window.open(redirectUrl, "_blank", "noopener,noreferrer");
+        toast.success("Halaman Midtrans Snap dibuka. Setelah bayar, klik Cek Status.");
+        fetchOrders();
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Gagal membuat transaksi Midtrans");
+    }
+  };
+
+  const handleCheckPaymentStatus = async (order: any) => {
+    try {
+      const res = await api.get(`/orders/${order.id_order}/payment/status?sync=true`);
+      const st = res.data?.pembayaran?.status_pembayaran || "belum bayar";
+      toast.info(`Status pembayaran #${order.kode_order}: ${String(st).toUpperCase()}`);
+      fetchOrders();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Gagal mengecek status pembayaran");
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
       {/* Welcome Header */}
@@ -279,7 +304,26 @@ export default function UserDashboard() {
                         <p className="text-sm font-bold text-slate-400 capitalize">Total Bayar</p>
                         <p className="text-xl font-black text-blue-600">{formatRp(order.total_bayar)}</p>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap justify-end">
+                        {order.metode_pembayaran !== "BAYAR DI TEMPAT" && order.pembayaran?.status_pembayaran !== "lunas" && (
+                          <>
+                            <Button
+                              size="sm"
+                              onClick={() => handlePayMidtrans(order)}
+                              className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl"
+                            >
+                              Bayar Sekarang
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleCheckPaymentStatus(order)}
+                              className="border-slate-200 text-slate-600 font-bold text-xs rounded-xl"
+                            >
+                              Cek Status
+                            </Button>
+                          </>
+                        )}
                         {["menunggu konfirmasi merchant", "menunggu pickup"].includes(order.status_order) && order.id_kurir == null && (
                           <Button
                             variant="outline"

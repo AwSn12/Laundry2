@@ -55,7 +55,8 @@ export default function AdminDashboard() {
   const [merchants, setMerchants] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [kurirs, setKurirs] = useState<any[]>([]);
-  const [activeTab, setActiveTab] = useState<"orders" | "merchants" | "users" | "kurirs">("orders");
+  const [financeData, setFinanceData] = useState<any>(null);
+  const [activeTab, setActiveTab] = useState<"orders" | "merchants" | "users" | "kurirs" | "finance">("orders");
   const [stats, setStats] = useState<Stats>({
     totalUsers: 0,
     totalKurirs: 0,
@@ -77,14 +78,16 @@ export default function AdminDashboard() {
   const fetchAll = async () => {
     try {
       setIsLoading(true);
-      const [ordersRes, statsRes, merchantsRes, usersRes, kurirsRes] = await Promise.all([
+      const [ordersRes, statsRes, merchantsRes, usersRes, kurirsRes, financeRes] = await Promise.all([
         api.get("/admin/orders"),
         api.get("/admin/stats"),
         api.get("/admin/merchants"),
         api.get("/admin/users"),
         api.get("/admin/kurirs"),
+        api.get("/admin/finance"),
       ]);
       setOrders(ordersRes.data || []);
+      setFinanceData(financeRes.data || null);
       setStats({
         totalUsers: statsRes.data?.totalUsers ?? 0,
         totalKurirs: statsRes.data?.totalKurirs ?? 0,
@@ -162,6 +165,30 @@ export default function AdminDashboard() {
       fetchAll();
     } catch {
       toast.error("Gagal memperbarui status akun");
+    }
+  };
+
+  const handleApprovePayout = async (payoutId: number) => {
+    const ref = window.prompt("Masukkan nomor referensi transfer manual (opsional):", `TRF-${Date.now().toString().slice(-6)}`);
+    if (ref === null) return;
+    try {
+      await api.patch(`/admin/payouts/${payoutId}/approve`, { transfer_reference: ref });
+      toast.success(`Pencairan #${payoutId} disetujui.`);
+      fetchAll();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Gagal menyetujui pencairan");
+    }
+  };
+
+  const handleRejectPayout = async (payoutId: number) => {
+    const reason = window.prompt("Alasan penolakan pencairan:", "Data rekening belum valid");
+    if (reason === null) return;
+    try {
+      await api.patch(`/admin/payouts/${payoutId}/reject`, { catatan_admin: reason });
+      toast.info(`Pencairan #${payoutId} ditolak dan saldo dikembalikan.`);
+      fetchAll();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Gagal menolak pencairan");
     }
   };
 
@@ -308,6 +335,7 @@ export default function AdminDashboard() {
           { key: "merchants", label: `Kelola Mitra (${merchants.length})` },
           { key: "users", label: `Kelola User (${users.length})` },
           { key: "kurirs", label: `Kelola Kurir (${kurirs.length})` },
+          { key: "finance", label: `Keuangan & Payout (${financeData?.payouts?.length ?? 0})` },
         ].map((tab) => (
           <Button
             key={tab.key}
@@ -540,6 +568,117 @@ export default function AdminDashboard() {
             </Table>
           </CardContent>
         </Card>
+      )}
+
+      {/* Tab: Finance & Payouts */}
+      {activeTab === "finance" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Komisi Platform Terkumpul</p>
+              <p className="text-2xl font-black text-blue-600 mt-1">{formatRp(financeData?.platform?.totalKomisi ?? 0)}</p>
+              <p className="text-xs text-slate-400 mt-1">
+                Tarif: {financeData?.commission_config?.platformCommissionPercent ?? 10}% laundry · Kurir {financeData?.commission_config?.courierCommissionPercent ?? 80}% ongkir
+              </p>
+            </div>
+            <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Saldo Platform Tersedia</p>
+              <p className="text-2xl font-black text-emerald-600 mt-1">{formatRp(financeData?.platform?.saldoTersedia ?? 0)}</p>
+            </div>
+            <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Pengajuan Payout Pending</p>
+              <p className="text-2xl font-black text-amber-600 mt-1">
+                {(financeData?.payouts || []).filter((p: any) => p.status === "PENDING").length}
+              </p>
+            </div>
+          </div>
+
+          <Card className="border-slate-100 shadow-xl rounded-[32px] overflow-hidden bg-white">
+            <CardHeader className="p-8 bg-slate-50 border-b border-slate-100">
+              <CardTitle className="text-xl font-black text-slate-900 tracking-tight uppercase italic">
+                Daftar Pengajuan Pencairan Dana (Payout)
+              </CardTitle>
+              <CardDescription>
+                Pencairan manual dikonfirmasi Super Admin secara atomik dengan referensi transfer.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-0 overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="px-6">ID</TableHead>
+                    <TableHead>Pemilik</TableHead>
+                    <TableHead>Rekening</TableHead>
+                    <TableHead>Nominal</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right px-6">Aksi</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(financeData?.payouts || []).length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={6} className="text-center py-12 text-slate-400 italic">
+                        Belum ada pengajuan pencairan dana.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    (financeData?.payouts || []).map((p: any) => (
+                      <TableRow key={p.id_payout}>
+                        <TableCell className="px-6 font-mono text-xs font-bold">#{p.id_payout}</TableCell>
+                        <TableCell className="font-bold text-xs">
+                          {p.owner_type} #{p.owner_id}
+                        </TableCell>
+                        <TableCell className="text-xs text-slate-600">
+                          {p.bank_name} · {p.account_number} ({p.account_holder})
+                        </TableCell>
+                        <TableCell className="font-black text-blue-600">{formatRp(p.jumlah)}</TableCell>
+                        <TableCell>
+                          <Badge
+                            className={
+                              p.status === "APPROVED"
+                                ? "bg-emerald-100 text-emerald-700 border-none"
+                                : p.status === "REJECTED"
+                                  ? "bg-rose-100 text-rose-700 border-none"
+                                  : "bg-amber-100 text-amber-700 border-none"
+                            }
+                          >
+                            {p.status}
+                          </Badge>
+                          {p.transfer_reference && (
+                            <p className="text-[10px] text-slate-400 mt-1">Ref: {p.transfer_reference}</p>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right px-6 space-x-2">
+                          {p.status === "PENDING" ? (
+                            <>
+                              <Button
+                                size="sm"
+                                onClick={() => handleApprovePayout(p.id_payout)}
+                                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                              >
+                                Setujui
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleRejectPayout(p.id_payout)}
+                                className="border-rose-200 text-rose-600 text-xs font-bold"
+                              >
+                                Tolak
+                              </Button>
+                            </>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       {/* Revenue Summary footer */}

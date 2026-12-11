@@ -86,16 +86,29 @@ model Order {
 }
 
 model Pembayaran {
-  id_pembayaran     Int       @id @default(autoincrement())
-  id_order          Int       @unique
-  metode_pembayaran String    @default("BAYAR DI TEMPAT")
-  jumlah            Float     @default(0)
-  bukti_transfer    String?
-  status_pembayaran String    @default("belum bayar")
-  tanggal_bayar     DateTime?
+  id_pembayaran           Int       @id @default(autoincrement())
+  id_order                Int       @unique
+  metode_pembayaran       String    @default("BAYAR DI TEMPAT")
+  provider                String    @default("MANUAL")
+  jumlah                  Float     @default(0)
+  gross_amount            Float     @default(0)
+  bukti_transfer          String?
+  status_pembayaran       String    @default("belum bayar")
+  midtrans_order_id       String?
+  midtrans_transaction_id String?
+  snap_token              String?
+  redirect_url            String?
+  payment_type            String?
+  transaction_status      String?
+  fraud_status            String?
+  tanggal_bayar           DateTime?
+  settled_at              DateTime?
+  expired_at              DateTime?
+  updated_at              DateTime  @default(now()) @updatedAt
 
-  order             Order     @relation(fields: [id_order], references: [id_order])
+  order                   Order     @relation(fields: [id_order], references: [id_order])
 
+  @@index([midtrans_order_id])
   @@map("payments")
 }
 
@@ -249,4 +262,71 @@ model CourierTaskRejection {
 
   @@unique([id_order, id_kurir])
   @@map("courier_task_rejections")
+}
+
+model PaymentEvent {
+  id                 Int      @id @default(autoincrement())
+  id_order           Int
+  midtrans_order_id  String
+  transaction_id     String?
+  transaction_status String
+  payment_type       String?
+  gross_amount       Float
+  event_key          String   @unique
+  raw_summary        String?
+  created_at         DateTime @default(now())
+
+  @@map("payment_events")
+}
+
+model Wallet {
+  id               Int      @id @default(autoincrement())
+  owner_type       String
+  owner_id         Int
+  saldo_tersedia   Float    @default(0)
+  saldo_tertahan   Float    @default(0)
+  total_pendapatan Float    @default(0)
+  total_komisi     Float    @default(0)
+  total_dicairkan  Float    @default(0)
+  updated_at       DateTime @default(now()) @updatedAt
+
+  @@unique([owner_type, owner_id])
+  @@map("wallets")
+}
+
+model LedgerEntry {
+  id             Int      @id @default(autoincrement())
+  reference_key  String   @unique
+  id_order       Int?
+  id_payout      Int?
+  owner_type     String
+  owner_id       Int
+  category       String
+  direction      String
+  amount         Float
+  balance_bucket String
+  status         String   @default("POSTED")
+  description    String?
+  created_at     DateTime @default(now())
+
+  @@map("ledger_entries")
+}
+
+model PayoutRequest {
+  id_payout          Int       @id @default(autoincrement())
+  owner_type         String
+  owner_id           Int
+  id_user            Int
+  jumlah             Float
+  bank_name          String
+  account_number     String
+  account_holder     String
+  status             String    @default("PENDING")
+  transfer_reference String?
+  catatan_admin      String?
+  processed_by       Int?
+  processed_at       DateTime?
+  created_at         DateTime  @default(now())
+
+  @@map("payout_requests")
 }

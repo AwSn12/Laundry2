@@ -14,10 +14,17 @@ class ApiEndpoints {
   // LAYANAN
   static const String layanan = '/api/layanan';
 
-  // ORDERS
+  // ORDERS & PAYMENTS (Midtrans Snap + Finance)
   static const String orders = '/api/orders';
   static String orderStatus(int id) => '/api/orders/$id/status';
   static String orderPayment(int id) => '/api/orders/$id/payment';
+  static String orderMidtransSnap(int id) => '/api/orders/$id/midtrans/snap';
+  static String orderPaymentStatus(int id, {bool sync = true}) =>
+      '/api/orders/$id/payment/status?sync=$sync';
+  static const String paymentsHistory = '/api/payments/history';
+  static const String merchantFinance = '/api/merchant/finance';
+  static const String kurirFinance = '/api/kurir/finance';
+  static const String payouts = '/api/payouts';
   static String orderReorder(int id) => '/api/orders/$id/reorder';
   static String orderProof(int id) => '/api/orders/$id/proof';
 

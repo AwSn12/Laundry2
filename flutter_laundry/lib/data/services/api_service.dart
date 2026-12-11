@@ -122,6 +122,57 @@ class ApiService {
     return OrderModel.fromJson(response.data as Map<String, dynamic>);
   }
 
+  static Future<Map<String, dynamic>> createMidtransSnap(int orderId, {bool forceNew = false}) async {
+    final opts = await _authOptions();
+    final response = await _dio.post(
+      ApiEndpoints.orderMidtransSnap(orderId),
+      options: opts,
+      data: {'force_new': forceNew},
+    );
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  static Future<Map<String, dynamic>> getOrderPaymentStatus(int orderId, {bool sync = true}) async {
+    final opts = await _authOptions();
+    final response = await _dio.get(
+      ApiEndpoints.orderPaymentStatus(orderId, sync: sync),
+      options: opts,
+    );
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  static Future<Map<String, dynamic>> getMerchantFinance() async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.merchantFinance, options: opts);
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  static Future<Map<String, dynamic>> getKurirFinance() async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.kurirFinance, options: opts);
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  static Future<Map<String, dynamic>> requestPayout({
+    required double jumlah,
+    required String bankName,
+    required String accountNumber,
+    required String accountHolder,
+  }) async {
+    final opts = await _authOptions();
+    final response = await _dio.post(
+      ApiEndpoints.payouts,
+      options: opts,
+      data: {
+        'jumlah': jumlah,
+        'bank_name': bankName,
+        'account_number': accountNumber,
+        'account_holder': accountHolder,
+      },
+    );
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
   static Future<OrderModel> reorderOrder(int orderId) async {
     final opts = await _authOptions();
     final response = await _dio.post(ApiEndpoints.orderReorder(orderId), options: opts);

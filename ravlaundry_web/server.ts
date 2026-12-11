@@ -20,6 +20,23 @@ import {
   TERMINAL_ORDER_STATUSES,
 } from "./lib/rbac.js";
 import { logAudit, getClientIp } from "./lib/audit.js";
+import {
+  getMidtransConfig,
+  isMidtransConfigured,
+  verifyMidtransSignature,
+  mapMidtransStatus,
+  createSnapTransaction,
+  fetchMidtransStatus,
+} from "./lib/midtrans.js";
+import {
+  getCommissionConfig,
+  computeOrderSplit,
+  recordPaymentSettlement,
+  releaseOrderEarningsOnCompletion,
+  recordPaymentRefund,
+  createPayoutRequest,
+  processPayoutDecision,
+} from "./lib/finance.js";
 
 dotenv.config();
 
@@ -148,10 +165,18 @@ function formatOrder(order: any) {
     pembayaran: order.pembayaran
       ? {
           metode_pembayaran: order.pembayaran.metode_pembayaran,
+          provider: order.pembayaran.provider ?? "MANUAL",
           status_pembayaran: order.pembayaran.status_pembayaran,
           jumlah: Number(order.pembayaran.jumlah),
+          gross_amount: Number(order.pembayaran.gross_amount || order.pembayaran.jumlah || 0),
+          midtrans_order_id: order.pembayaran.midtrans_order_id ?? null,
+          midtrans_transaction_id: order.pembayaran.midtrans_transaction_id ?? null,
+          redirect_url: order.pembayaran.redirect_url ?? null,
+          payment_type: order.pembayaran.payment_type ?? null,
+          transaction_status: order.pembayaran.transaction_status ?? null,
           bukti_transfer: order.pembayaran.bukti_transfer ?? null,
           tanggal_bayar: order.pembayaran.tanggal_bayar ?? null,
+          settled_at: order.pembayaran.settled_at ?? null,
         }
       : null,
   };
@@ -909,13 +934,16 @@ async function startServer() {
         include: { layanan: true, tracking: true, user: true, pembayaran: true },
       });
 
+      const metodePay = metode_pembayaran || "BAYAR DI TEMPAT";
       await prisma.pembayaran.create({
         data: {
           id_order: order.id_order,
-          metode_pembayaran: metode_pembayaran || "BAYAR DI TEMPAT",
+          metode_pembayaran: metodePay,
+          provider: metodePay === "BAYAR DI TEMPAT" ? "COD" : "MIDTRANS",
           jumlah: total_bayar,
+          gross_amount: Math.round(total_bayar),
           status_pembayaran: "belum bayar",
-        },
+        } as any,
       });
 
       const tracking = await prisma.tracking.create({
@@ -1069,7 +1097,29 @@ async function startServer() {
         },
       });
 
-      res.json(formatOrder(updatedOrder));
+      // Trigger keuangan otomatis: rilis saldo saat selesai diterima, atau refund jika dibatalkan setelah lunas
+      if (status_order === "selesai diterima") {
+        await releaseOrderEarningsOnCompletion(prisma, orderId);
+      } else if (status_order === "dibatalkan" && updatedOrder?.pembayaran?.status_pembayaran === "lunas") {
+        await recordPaymentRefund(prisma, orderId, "Pesanan dibatalkan setelah pembayaran lunas");
+        await prisma.pembayaran.update({
+          where: { id_order: orderId },
+          data: { status_pembayaran: "refund" },
+        });
+      }
+
+      const finalOrder = await prisma.order.findUnique({
+        where: { id_order: orderId },
+        include: {
+          user: true,
+          layanan: true,
+          mitra: true,
+          tracking: { orderBy: { waktu_update: "desc" } },
+          pembayaran: true,
+        },
+      });
+
+      res.json(formatOrder(finalOrder));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -1386,6 +1436,10 @@ async function startServer() {
         return res.status(403).json({ error: "Hanya Pelanggan atau Super Admin yang dapat memperbarui pembayaran." });
       }
 
+      if (isSuperAdmin(role) && (status_pembayaran || "lunas") === "lunas") {
+        await recordPaymentSettlement(prisma, orderId);
+      }
+
       const updatedOrder = await prisma.order.findUnique({
         where: { id_order: orderId },
         include: {
@@ -1400,6 +1454,646 @@ async function startServer() {
       res.json(formatOrder(updatedOrder));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // MIDTRANS PAYMENT GATEWAY ROUTES (Snap, Verified Webhook, Status, History)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  // GET /api/payments/config — Hanya Client Key publik (NEVER Server Key)
+  app.get("/api/payments/config", (_req, res) => {
+    const cfg = getMidtransConfig();
+    res.json({
+      configured: isMidtransConfigured(),
+      clientKey: cfg.clientKey,
+      isProduction: cfg.isProduction,
+      snapJsUrl: cfg.snapJsUrl,
+    });
+  });
+
+  // Helper internal: terapkan status transaksi Midtrans secara idempoten
+  async function applyMidtransNotification(payload: {
+    order_id: string;
+    transaction_id?: string;
+    transaction_status: string;
+    fraud_status?: string;
+    payment_type?: string;
+    gross_amount?: string | number;
+    settlement_time?: string;
+  }) {
+    const midtransOrderId = String(payload.order_id);
+    const payment = await (prisma as any).pembayaran.findFirst({
+      where: { midtrans_order_id: midtransOrderId },
+      include: { order: true },
+    });
+    if (!payment || !payment.order) {
+      return { found: false as const, error: "Transaksi Midtrans tidak ditemukan." };
+    }
+
+    const order = payment.order;
+    const expectedGross = Math.round(Number(order.total_bayar));
+    const incomingGross = Math.round(Number(payload.gross_amount ?? expectedGross));
+    if (Math.abs(incomingGross - expectedGross) > 1) {
+      return {
+        found: true as const,
+        amountMismatch: true as const,
+        error: `Nominal transaksi tidak cocok (diharapkan Rp ${expectedGross}, diterima Rp ${incomingGross}).`,
+      };
+    }
+
+    const eventKey = `${midtransOrderId}:${payload.transaction_status}:${payload.transaction_id || "na"}`;
+    const existingEvent = await (prisma as any).paymentEvent.findUnique({
+      where: { event_key: eventKey },
+    });
+    if (existingEvent) {
+      return { found: true as const, duplicate: true as const, orderId: order.id_order, mappedStatus: payment.status_pembayaran };
+    }
+
+    const mappedStatus = mapMidtransStatus(payload.transaction_status, payload.fraud_status);
+
+    await prisma.$transaction(async (tx: any) => {
+      await tx.paymentEvent.create({
+        data: {
+          id_order: order.id_order,
+          midtrans_order_id: midtransOrderId,
+          transaction_id: payload.transaction_id || null,
+          transaction_status: String(payload.transaction_status),
+          payment_type: payload.payment_type || null,
+          gross_amount: incomingGross,
+          event_key: eventKey,
+          raw_summary: `status=${payload.transaction_status} type=${payload.payment_type || "unknown"} fraud=${payload.fraud_status || "na"}`,
+        },
+      });
+
+      const updatePay: any = {
+        provider: "MIDTRANS",
+        midtrans_transaction_id: payload.transaction_id || payment.midtrans_transaction_id,
+        payment_type: payload.payment_type || payment.payment_type,
+        transaction_status: String(payload.transaction_status),
+        fraud_status: payload.fraud_status || payment.fraud_status,
+        gross_amount: incomingGross,
+        jumlah: Number(order.total_bayar),
+        status_pembayaran: mappedStatus,
+      };
+
+      if (mappedStatus === "lunas") {
+        const paidAt = payload.settlement_time ? new Date(payload.settlement_time) : new Date();
+        updatePay.settled_at = paidAt;
+        updatePay.tanggal_bayar = paidAt;
+      } else if (mappedStatus === "expired") {
+        updatePay.expired_at = new Date();
+      }
+
+      await tx.pembayaran.update({
+        where: { id_order: order.id_order },
+        data: updatePay,
+      });
+
+      if (mappedStatus === "lunas") {
+        await tx.tracking.create({
+          data: {
+            id_order: order.id_order,
+            status_tracking: "Pembayaran Lunas (Midtrans)",
+            keterangan: `Pembayaran via Midtrans (${payload.payment_type || "digital"}) terverifikasi LUNAS.`,
+          },
+        });
+      } else if (["expired", "gagal", "dibatalkan", "refund"].includes(mappedStatus)) {
+        await tx.tracking.create({
+          data: {
+            id_order: order.id_order,
+            status_tracking: `Pembayaran ${mappedStatus.toUpperCase()}`,
+            keterangan: `Status pembayaran Midtrans: ${payload.transaction_status}.`,
+          },
+        });
+      }
+    });
+
+    if (mappedStatus === "lunas") {
+      await recordPaymentSettlement(prisma, order.id_order);
+    } else if (mappedStatus === "refund") {
+      await recordPaymentRefund(prisma, order.id_order, `Midtrans ${payload.transaction_status}`);
+    }
+
+    return { found: true as const, duplicate: false as const, orderId: order.id_order, mappedStatus };
+  }
+
+  // POST /api/orders/:id/midtrans/snap — Buat transaksi Midtrans Snap di backend
+  app.post("/api/orders/:id/midtrans/snap", authenticateToken, requireRoles("customer"), async (req: any, res: any) => {
+    try {
+      const orderId = parseInt(req.params.id);
+      if (Number.isNaN(orderId)) return res.status(400).json({ error: "ID pesanan tidak valid." });
+
+      if (!isMidtransConfigured()) {
+        return res.status(503).json({ error: "Payment gateway Midtrans belum dikonfigurasi di server." });
+      }
+
+      const order = await prisma.order.findUnique({
+        where: { id_order: orderId },
+        include: { user: true, layanan: true, pembayaran: true },
+      });
+      if (!order) return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+      if (order.id_user !== req.user.userId) {
+        return res.status(403).json({ error: "Akses ditolak. Pesanan bukan milik Anda." });
+      }
+      if (String(order.metode_pembayaran || "").toUpperCase() === "BAYAR DI TEMPAT") {
+        return res.status(400).json({ error: "Pesanan COD (Bayar di Tempat) tidak diproses melalui Midtrans." });
+      }
+      if (["dibatalkan", "ditolak merchant"].includes(order.status_order)) {
+        return res.status(400).json({ error: "Pesanan yang dibatalkan/ditolak tidak dapat dibayar." });
+      }
+      if (order.pembayaran?.status_pembayaran === "lunas") {
+        return res.status(400).json({ error: "Pesanan ini sudah lunas." });
+      }
+
+      const grossAmount = Math.round(Number(order.total_bayar));
+      if (!Number.isFinite(grossAmount) || grossAmount <= 0) {
+        return res.status(400).json({ error: "Nominal pembayaran tidak valid." });
+      }
+
+      const forceNew = Boolean(req.body?.force_new);
+      const curPay: any = order.pembayaran;
+      if (
+        !forceNew &&
+        curPay?.provider === "MIDTRANS" &&
+        curPay?.status_pembayaran === "pending" &&
+        curPay?.snap_token &&
+        curPay?.redirect_url &&
+        Math.round(Number(curPay.gross_amount || 0)) === grossAmount
+      ) {
+        return res.json({
+          order_id: order.id_order,
+          midtrans_order_id: curPay.midtrans_order_id,
+          snap_token: curPay.snap_token,
+          redirect_url: curPay.redirect_url,
+          gross_amount: grossAmount,
+          status_pembayaran: curPay.status_pembayaran,
+          reused: true,
+        });
+      }
+
+      const midtransOrderId = `RAV-${order.kode_order}-${Date.now().toString().slice(-6)}`;
+      const snap = await createSnapTransaction({
+        midtransOrderId,
+        grossAmount,
+        customer: {
+          first_name: order.user?.nama || "Pelanggan RAVLaundry",
+          email: order.user?.email || "customer@ravlaundry.id",
+          phone: order.user?.no_telp || undefined,
+        },
+        itemDetails: [
+          {
+            id: `ORD-${order.id_order}`,
+            price: grossAmount,
+            quantity: 1,
+            name: `${order.layanan?.nama_layanan || "Layanan Laundry"} (#${order.kode_order})`.slice(0, 50),
+          },
+        ],
+      });
+
+      await (prisma as any).pembayaran.upsert({
+        where: { id_order: orderId },
+        update: {
+          provider: "MIDTRANS",
+          metode_pembayaran: order.metode_pembayaran,
+          jumlah: Number(order.total_bayar),
+          gross_amount: grossAmount,
+          midtrans_order_id: midtransOrderId,
+          snap_token: snap.token,
+          redirect_url: snap.redirect_url,
+          status_pembayaran: "pending",
+          transaction_status: "pending",
+        },
+        create: {
+          id_order: orderId,
+          provider: "MIDTRANS",
+          metode_pembayaran: order.metode_pembayaran,
+          jumlah: Number(order.total_bayar),
+          gross_amount: grossAmount,
+          midtrans_order_id: midtransOrderId,
+          snap_token: snap.token,
+          redirect_url: snap.redirect_url,
+          status_pembayaran: "pending",
+          transaction_status: "pending",
+        },
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "MIDTRANS_SNAP_CREATED",
+        entity: "payment",
+        entityId: orderId,
+        detail: `midtrans_order_id=${midtransOrderId} gross_amount=${grossAmount}`,
+        ipAddress: getClientIp(req),
+      });
+
+      res.status(201).json({
+        order_id: order.id_order,
+        midtrans_order_id: midtransOrderId,
+        snap_token: snap.token,
+        redirect_url: snap.redirect_url,
+        gross_amount: grossAmount,
+        status_pembayaran: "pending",
+        reused: false,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // POST /api/webhooks/midtrans — Webhook resmi Midtrans (WAJIB verifikasi SHA512 signature)
+  app.post("/api/webhooks/midtrans", async (req: any, res: any) => {
+    try {
+      const {
+        order_id,
+        status_code,
+        gross_amount,
+        signature_key,
+        transaction_id,
+        transaction_status,
+        fraud_status,
+        payment_type,
+        settlement_time,
+      } = req.body || {};
+
+      const validSig = verifyMidtransSignature({
+        order_id: String(order_id || ""),
+        status_code: String(status_code || ""),
+        gross_amount: String(gross_amount || ""),
+        signature_key: String(signature_key || ""),
+      });
+
+      if (!validSig) {
+        await logAudit(prisma, {
+          action: "MIDTRANS_WEBHOOK_INVALID_SIGNATURE",
+          entity: "payment",
+          entityId: order_id || "unknown",
+          detail: "Webhook ditolak karena signature tidak valid",
+          ipAddress: getClientIp(req),
+        });
+        return res.status(401).json({ error: "Signature Midtrans tidak valid." });
+      }
+
+      const result = await applyMidtransNotification({
+        order_id: String(order_id),
+        transaction_id: transaction_id ? String(transaction_id) : undefined,
+        transaction_status: String(transaction_status || "pending"),
+        fraud_status: fraud_status ? String(fraud_status) : undefined,
+        payment_type: payment_type ? String(payment_type) : undefined,
+        gross_amount,
+        settlement_time,
+      });
+
+      if (!result.found) {
+        return res.status(404).json({ error: result.error });
+      }
+      if ("amountMismatch" in result && result.amountMismatch) {
+        return res.status(400).json({ error: result.error });
+      }
+
+      await logAudit(prisma, {
+        action: result.duplicate ? "MIDTRANS_WEBHOOK_DUPLICATE" : "MIDTRANS_WEBHOOK_PROCESSED",
+        entity: "payment",
+        entityId: result.orderId,
+        detail: `midtrans_order_id=${order_id} status=${transaction_status} mapped=${result.mappedStatus}`,
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({
+        status: "ok",
+        duplicate: Boolean(result.duplicate),
+        order_id: result.orderId,
+        status_pembayaran: result.mappedStatus,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // GET /api/orders/:id/payment/status — Cek & sinkronisasi status pembayaran langsung dari Midtrans
+  app.get("/api/orders/:id/payment/status", authenticateToken, async (req: any, res: any) => {
+    try {
+      const orderId = parseInt(req.params.id);
+      if (Number.isNaN(orderId)) return res.status(400).json({ error: "ID pesanan tidak valid." });
+
+      const order = await prisma.order.findUnique({
+        where: { id_order: orderId },
+        include: { pembayaran: true },
+      });
+      if (!order) return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+      if (isCustomer(req.user.role) && order.id_user !== req.user.userId) {
+        return res.status(403).json({ error: "Akses ditolak." });
+      }
+      if (!isCustomer(req.user.role) && !isSuperAdmin(req.user.role)) {
+        return res.status(403).json({ error: "Akses ditolak." });
+      }
+
+      const pay: any = order.pembayaran;
+      const shouldSync = String(req.query.sync || "false").toLowerCase() === "true";
+
+      if (shouldSync && pay?.midtrans_order_id && isMidtransConfigured()) {
+        try {
+          const mt = await fetchMidtransStatus(pay.midtrans_order_id);
+          if (mt && mt.transaction_status) {
+            await applyMidtransNotification({
+              order_id: pay.midtrans_order_id,
+              transaction_id: mt.transaction_id,
+              transaction_status: mt.transaction_status,
+              fraud_status: mt.fraud_status,
+              payment_type: mt.payment_type,
+              gross_amount: mt.gross_amount,
+              settlement_time: mt.settlement_time,
+            });
+          }
+        } catch {
+          // Jika transaksi belum dibuka di Midtrans (404), kembalikan status DB terkini
+        }
+      }
+
+      const freshPay: any = await prisma.pembayaran.findUnique({ where: { id_order: orderId } });
+      const events = await (prisma as any).paymentEvent.findMany({
+        where: { id_order: orderId },
+        orderBy: { created_at: "desc" },
+        take: 10,
+      });
+
+      res.json({
+        id_order: orderId,
+        kode_order: order.kode_order,
+        total_bayar: Number(order.total_bayar),
+        metode_pembayaran: order.metode_pembayaran,
+        pembayaran: freshPay
+          ? {
+              provider: freshPay.provider,
+              status_pembayaran: freshPay.status_pembayaran,
+              transaction_status: freshPay.transaction_status,
+              payment_type: freshPay.payment_type,
+              jumlah: Number(freshPay.jumlah),
+              gross_amount: Number(freshPay.gross_amount || freshPay.jumlah),
+              midtrans_order_id: freshPay.midtrans_order_id,
+              midtrans_transaction_id: freshPay.midtrans_transaction_id,
+              redirect_url: freshPay.redirect_url,
+              settled_at: freshPay.settled_at,
+              expired_at: freshPay.expired_at,
+            }
+          : null,
+        events,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // GET /api/payments/history — Riwayat pembayaran Customer atau Super Admin
+  app.get("/api/payments/history", authenticateToken, requireRoles("customer", "super_admin"), async (req: any, res: any) => {
+    try {
+      const whereOrder = isCustomer(req.user.role) ? { id_user: req.user.userId } : {};
+      const orders = await prisma.order.findMany({
+        where: whereOrder,
+        include: { pembayaran: true, user: true, layanan: true, mitra: true },
+        orderBy: { created_at: "desc" },
+        take: 100,
+      });
+      res.json(
+        orders.map((o: any) => ({
+          id_order: o.id_order,
+          kode_order: o.kode_order,
+          status_order: o.status_order,
+          total_bayar: Number(o.total_bayar),
+          metode_pembayaran: o.metode_pembayaran,
+          layanan: o.layanan?.nama_layanan || "-",
+          mitra: o.mitra?.nama_laundry || "-",
+          customer: o.user?.nama || "-",
+          pembayaran: o.pembayaran
+            ? {
+                provider: o.pembayaran.provider,
+                status_pembayaran: o.pembayaran.status_pembayaran,
+                transaction_status: o.pembayaran.transaction_status,
+                payment_type: o.pembayaran.payment_type,
+                midtrans_order_id: o.pembayaran.midtrans_order_id,
+                settled_at: o.pembayaran.settled_at,
+              }
+            : null,
+          created_at: o.created_at,
+        }))
+      );
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // FINANCIAL ENGINE, WALLETS, LEDGER & PAYOUT ROUTES
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  // GET /api/merchant/finance — Ringkasan keuangan, komisi, saldo & riwayat payout Merchant
+  app.get("/api/merchant/finance", authenticateToken, requireRoles("merchant"), async (req: any, res: any) => {
+    try {
+      const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
+      if (!mitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
+
+      const [wallet, ledger, payouts, cfg, orders] = await Promise.all([
+        (prisma as any).wallet.findUnique({ where: { owner_type_owner_id: { owner_type: "MERCHANT", owner_id: mitra.id } } }),
+        (prisma as any).ledgerEntry.findMany({
+          where: { owner_type: "MERCHANT", owner_id: mitra.id },
+          orderBy: { created_at: "desc" },
+          take: 50,
+        }),
+        (prisma as any).payoutRequest.findMany({
+          where: { owner_type: "MERCHANT", owner_id: mitra.id },
+          orderBy: { created_at: "desc" },
+          take: 30,
+        }),
+        getCommissionConfig(prisma),
+        prisma.order.findMany({
+          where: { id_mitra: mitra.id, status_order: { in: ["selesai", "selesai diterima"] } },
+          select: { subtotal: true },
+        }),
+      ]);
+
+      const totalOmzet = orders.reduce((acc, o) => acc + Number(o.subtotal || 0), 0);
+
+      res.json({
+        mitra_id: mitra.id,
+        commission_percent: cfg.platformCommissionPercent,
+        summary: {
+          totalOmzet: Math.round(totalOmzet),
+          totalKomisiPlatform: Number(wallet?.total_komisi || 0),
+          pendapatanBersih: Number(wallet?.total_pendapatan || 0),
+          saldoTersedia: Number(wallet?.saldo_tersedia || 0),
+          saldoTertahan: Number(wallet?.saldo_tertahan || 0),
+          totalDicairkan: Number(wallet?.total_dicairkan || 0),
+        },
+        ledger,
+        payouts,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // GET /api/kurir/finance — Ringkasan pendapatan perjalanan, saldo & riwayat payout Courier
+  app.get("/api/kurir/finance", authenticateToken, requireRoles("courier"), async (req: any, res: any) => {
+    try {
+      const [wallet, ledger, payouts, cfg] = await Promise.all([
+        (prisma as any).wallet.findUnique({ where: { owner_type_owner_id: { owner_type: "COURIER", owner_id: req.user.userId } } }),
+        (prisma as any).ledgerEntry.findMany({
+          where: { owner_type: "COURIER", owner_id: req.user.userId },
+          orderBy: { created_at: "desc" },
+          take: 50,
+        }),
+        (prisma as any).payoutRequest.findMany({
+          where: { owner_type: "COURIER", owner_id: req.user.userId },
+          orderBy: { created_at: "desc" },
+          take: 30,
+        }),
+        getCommissionConfig(prisma),
+      ]);
+
+      res.json({
+        courier_id: req.user.userId,
+        courier_share_percent: cfg.courierCommissionPercent,
+        summary: {
+          totalPendapatan: Number(wallet?.total_pendapatan || 0),
+          saldoTersedia: Number(wallet?.saldo_tersedia || 0),
+          saldoTertahan: Number(wallet?.saldo_tertahan || 0),
+          totalDicairkan: Number(wallet?.total_dicairkan || 0),
+        },
+        ledger,
+        payouts,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // POST /api/payouts — Pengajuan pencairan dana oleh Merchant atau Courier
+  app.post("/api/payouts", authenticateToken, requireRoles("merchant", "courier"), async (req: any, res: any) => {
+    try {
+      const { jumlah, bank_name, account_number, account_holder } = req.body || {};
+      if (!jumlah || !bank_name || !account_number || !account_holder) {
+        return res.status(400).json({ error: "jumlah, bank_name, account_number, dan account_holder wajib diisi." });
+      }
+
+      let ownerType: "MERCHANT" | "COURIER" = "COURIER";
+      let ownerId = req.user.userId;
+
+      if (isMerchant(req.user.role)) {
+        const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
+        if (!mitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
+        ownerType = "MERCHANT";
+        ownerId = mitra.id;
+      }
+
+      const payout = await createPayoutRequest(prisma, {
+        ownerType,
+        ownerId,
+        userId: req.user.userId,
+        jumlah: Number(jumlah),
+        bankName: String(bank_name),
+        accountNumber: String(account_number),
+        accountHolder: String(account_holder),
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "PAYOUT_REQUESTED",
+        entity: "payout",
+        entityId: payout.id_payout,
+        detail: `owner=${ownerType}:${ownerId} jumlah=${payout.jumlah} bank=${payout.bank_name}`,
+        ipAddress: getClientIp(req),
+      });
+
+      res.status(201).json(payout);
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({ error: error.message });
+    }
+  });
+
+  // GET /api/admin/finance — Dashboard keuangan global, saldo mitra/kurir & pengajuan payout Super Admin
+  app.get("/api/admin/finance", authenticateToken, requireRoles("super_admin"), async (_req: any, res: any) => {
+    try {
+      const [platformWallet, wallets, payouts, ledger, cfg] = await Promise.all([
+        (prisma as any).wallet.findUnique({ where: { owner_type_owner_id: { owner_type: "PLATFORM", owner_id: 0 } } }),
+        (prisma as any).wallet.findMany({ orderBy: { saldo_tersedia: "desc" } }),
+        (prisma as any).payoutRequest.findMany({ orderBy: { created_at: "desc" }, take: 50 }),
+        (prisma as any).ledgerEntry.findMany({ orderBy: { created_at: "desc" }, take: 50 }),
+        getCommissionConfig(prisma),
+      ]);
+
+      res.json({
+        commission_config: cfg,
+        platform: {
+          saldoTersedia: Number(platformWallet?.saldo_tersedia || 0),
+          totalPendapatan: Number(platformWallet?.total_pendapatan || 0),
+          totalKomisi: Number(platformWallet?.total_komisi || 0),
+        },
+        wallets,
+        payouts,
+        ledger,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // PATCH /api/admin/payouts/:id/approve & /reject — Super Admin proses pencairan manual secara atomik
+  app.patch("/api/admin/payouts/:id/approve", authenticateToken, requireRoles("super_admin"), async (req: any, res: any) => {
+    try {
+      const payoutId = parseInt(req.params.id);
+      if (Number.isNaN(payoutId)) return res.status(400).json({ error: "ID payout tidak valid." });
+
+      const updated = await processPayoutDecision(prisma, {
+        payoutId,
+        adminId: req.user.userId,
+        decision: "APPROVED",
+        transferReference: req.body?.transfer_reference || null,
+        catatanAdmin: req.body?.catatan_admin || null,
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "PAYOUT_APPROVED",
+        entity: "payout",
+        entityId: payoutId,
+        detail: `ref=${updated.transfer_reference || "manual"}`,
+        ipAddress: getClientIp(req),
+      });
+
+      res.json(updated);
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({ error: error.message });
+    }
+  });
+
+  app.patch("/api/admin/payouts/:id/reject", authenticateToken, requireRoles("super_admin"), async (req: any, res: any) => {
+    try {
+      const payoutId = parseInt(req.params.id);
+      if (Number.isNaN(payoutId)) return res.status(400).json({ error: "ID payout tidak valid." });
+
+      const updated = await processPayoutDecision(prisma, {
+        payoutId,
+        adminId: req.user.userId,
+        decision: "REJECTED",
+        catatanAdmin: req.body?.catatan_admin || "Ditolak oleh Super Admin",
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "PAYOUT_REJECTED",
+        entity: "payout",
+        entityId: payoutId,
+        detail: updated.catatan_admin || "rejected",
+        ipAddress: getClientIp(req),
+      });
+
+      res.json(updated);
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({ error: error.message });
     }
   });
 

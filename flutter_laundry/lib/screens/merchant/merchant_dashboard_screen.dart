@@ -90,6 +90,21 @@ class _MerchantDashboardScreenState extends State<MerchantDashboardScreen> {
                   Text('Aksi Cepat', style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
                   const SizedBox(height: 12),
                   _buildQuickActions(context),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _showMerchantFinanceSheet,
+                      icon: const Icon(Icons.account_balance_wallet_outlined, size: 20),
+                      label: const Text('Keuangan, Komisi & Pencairan Dana'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.primary,
+                        side: const BorderSide(color: AppTheme.primary),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 24),
                   Text('Pesanan Terbaru', style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
                   const SizedBox(height: 12),
@@ -244,6 +259,123 @@ class _MerchantDashboardScreenState extends State<MerchantDashboardScreen> {
           ),
         );
       }).toList(),
+    );
+  }
+
+  Future<void> _showMerchantFinanceSheet() async {
+    final jumlahCtrl = TextEditingController();
+    final bankCtrl = TextEditingController();
+    final rekCtrl = TextEditingController();
+    final namaCtrl = TextEditingController();
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => FutureBuilder<Map<String, dynamic>>(
+        future: ApiService.getMerchantFinance(),
+        builder: (context, snap) {
+          if (snap.connectionState == ConnectionState.waiting) {
+            return const SizedBox(height: 260, child: Center(child: CircularProgressIndicator()));
+          }
+          if (snap.hasError) {
+            return SizedBox(height: 200, child: Center(child: Text('Gagal memuat keuangan: ${snap.error}')));
+          }
+          final data = snap.data ?? {};
+          final summary = (data['summary'] as Map<String, dynamic>?) ?? {};
+          final payouts = (data['payouts'] as List<dynamic>?) ?? [];
+          final commPct = data['commission_percent'] ?? 10;
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 24),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Keuangan & Pencairan Merchant', style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w900)),
+                  Text('Komisi platform aktif: $commPct%', style: GoogleFonts.inter(fontSize: 12, color: AppTheme.textMid)),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(child: _statCard('Saldo Tersedia', _formatCurrency(summary['saldoTersedia'] ?? 0), Colors.green)),
+                      const SizedBox(width: 8),
+                      Expanded(child: _statCard('Saldo Tertahan', _formatCurrency(summary['saldoTertahan'] ?? 0), Colors.orange)),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: _statCard('Pendapatan Bersih', _formatCurrency(summary['pendapatanBersih'] ?? 0), Colors.blue)),
+                      const SizedBox(width: 8),
+                      Expanded(child: _statCard('Total Dicairkan', _formatCurrency(summary['totalDicairkan'] ?? 0), Colors.indigo)),
+                    ],
+                  ),
+                  const Divider(height: 24),
+                  Text('Ajukan Pencairan Dana', style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  TextField(controller: jumlahCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Nominal Pencairan (Rp)')),
+                  const SizedBox(height: 8),
+                  TextField(controller: bankCtrl, decoration: const InputDecoration(labelText: 'Nama Bank / E-Wallet')),
+                  const SizedBox(height: 8),
+                  TextField(controller: rekCtrl, decoration: const InputDecoration(labelText: 'Nomor Rekening')),
+                  const SizedBox(height: 8),
+                  TextField(controller: namaCtrl, decoration: const InputDecoration(labelText: 'Atas Nama')),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: () async {
+                        final j = double.tryParse(jumlahCtrl.text.trim()) ?? 0;
+                        if (j <= 0 || bankCtrl.text.trim().isEmpty || rekCtrl.text.trim().isEmpty || namaCtrl.text.trim().isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Lengkapi data pencairan terlebih dahulu.')));
+                          return;
+                        }
+                        try {
+                          await ApiService.requestPayout(
+                            jumlah: j,
+                            bankName: bankCtrl.text.trim(),
+                            accountNumber: rekCtrl.text.trim(),
+                            accountHolder: namaCtrl.text.trim(),
+                          );
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            const SnackBar(content: Text('Pengajuan pencairan terkirim ke Super Admin!'), backgroundColor: AppTheme.success),
+                          );
+                        } catch (e) {
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(content: Text('Gagal mengajukan pencairan: $e'), backgroundColor: AppTheme.error),
+                          );
+                        }
+                      },
+                      style: FilledButton.styleFrom(backgroundColor: AppTheme.primary, padding: const EdgeInsets.symmetric(vertical: 14)),
+                      child: const Text('Ajukan Pencairan'),
+                    ),
+                  ),
+                  if (payouts.isNotEmpty) ...[
+                    const Divider(height: 24),
+                    Text('Riwayat Pencairan Terakhir', style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 6),
+                    ...payouts.take(5).map((p) {
+                      final m = p as Map<String, dynamic>;
+                      return ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text('${_formatCurrency(m['jumlah'] ?? 0)} • ${m['bank_name']}'),
+                        subtitle: Text('Status: ${m['status']} ${m['transfer_reference'] != null ? '• Ref: ${m['transfer_reference']}' : ''}'),
+                      );
+                    }),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }
