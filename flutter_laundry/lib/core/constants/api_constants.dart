@@ -1,9 +1,9 @@
 // --- BASE URL ---
 // 1. (LOKAL) Untuk HP Fisik pakai WiFi yang sama dengan laptop:
-const String baseUrl = 'http://10.122.54.146:3000'; 
+// const String baseUrl = 'http://10.122.54.146:3000'; 
 
-// 2. (ONLINE / VERCEL) Buka komen di bawah kalau mau pakai versi online:
-// const String baseUrl = 'https://laundry2-kappa.vercel.app'; 
+// 2. (ONLINE / VERCEL) Aktif - backend online 24 jam tanpa perlu laptop nyala:
+const String baseUrl = 'https://laundry2-kappa.vercel.app'; 
 // ------------------------------------------
 
 class ApiEndpoints {
