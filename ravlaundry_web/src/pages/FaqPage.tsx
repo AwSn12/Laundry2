@@ -135,7 +135,7 @@ export default function FaqPage() {
           </p>
         </div>
         <a
-          href="https://wa.me/628123456789?text=Halo%20Admin%20RAVLaundry"
+          href="https://wa.me/6281993674463?text=Halo%20Admin%20RAVLaundry"
           target="_blank"
           rel="noreferrer"
           className="text-sm font-bold text-blue-600 hover:underline"

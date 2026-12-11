@@ -141,7 +141,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
               OutlinedButton.icon(
                 onPressed: () async {
                   final msg = Uri.encodeComponent('Halo Admin RAVLaundry, saya ingin menanyakan pesanan #${order.kodeOrder}.');
-                  final url = Uri.parse('https://wa.me/628123456789?text=$msg');
+                  final url = Uri.parse('https://wa.me/6281993674463?text=$msg');
                   if (await canLaunchUrl(url)) {
                     await launchUrl(url, mode: LaunchMode.externalApplication);
                   }
@@ -300,7 +300,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
                   child: FilledButton.icon(
                     onPressed: () async {
                       final msg = Uri.encodeComponent('Halo Kurir RAVLaundry, saya pelanggan untuk pesanan #${order.kodeOrder}.');
-                      final url = Uri.parse('https://wa.me/6281222333444?text=$msg');
+                      final url = Uri.parse('https://wa.me/6281993674463?text=$msg');
                       if (await canLaunchUrl(url)) {
                         await launchUrl(url, mode: LaunchMode.externalApplication);
                       }

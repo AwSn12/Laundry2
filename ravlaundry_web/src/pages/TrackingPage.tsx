@@ -84,7 +84,7 @@ export default function TrackingPage() {
               variant="outline"
               onClick={() => {
                 const msg = encodeURIComponent(`Halo Admin RAVLaundry, saya ingin menanyakan pesanan #${order.kode_order}.`);
-                window.open(`https://wa.me/628123456789?text=${msg}`, "_blank");
+                window.open(`https://wa.me/6281993674463?text=${msg}`, "_blank");
                 toast.success("Membuka WhatsApp Admin RAVLaundry...");
               }}
               className="border-slate-200 h-12 px-6 rounded-xl font-bold group"
@@ -190,7 +190,7 @@ export default function TrackingPage() {
                     <Button
                       variant="secondary"
                       onClick={() => {
-                        const phone = (order.kurir?.no_telp || "081222333444").replace(/^0/, "62").replace(/\D/g, "");
+                        const phone = (order.kurir?.no_telp || "081993674463").replace(/^0/, "62").replace(/\D/g, "");
                         const msg = encodeURIComponent(`Halo Kurir RAVLaundry, saya pelanggan untuk pesanan #${order.kode_order}.`);
                         window.open(`https://wa.me/${phone}?text=${msg}`, "_blank");
                         toast.success("Membuka WhatsApp Kurir...");

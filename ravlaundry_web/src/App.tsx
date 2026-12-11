@@ -350,7 +350,7 @@ export default function App() {
             <div>
               <h4 className="text-white font-semibold mb-4">Bantuan</h4>
               <ul className="space-y-2 text-sm">
-                <li><a href="https://wa.me/628123456789?text=Halo%20Admin%20RAVLaundry" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">Hubungi Admin (WhatsApp)</a></li>
+                <li><a href="https://wa.me/6281993674463?text=Halo%20Admin%20RAVLaundry" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">Hubungi Admin (WhatsApp)</a></li>
                 <li><Link to="/laundry-terdekat" className="hover:text-white transition-colors">Cari Mitra Sekitar</Link></li>
                 <li><Link to="/faq" className="hover:text-white transition-colors">FAQ</Link></li>
               </ul>
