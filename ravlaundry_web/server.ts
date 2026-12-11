@@ -48,6 +48,7 @@ import {
   AiError,
   askGemini,
   checkAiRateLimit,
+  diagnoseGemini,
   isGeminiConfigured,
   looksLikeInjection,
   sanitizeHistory,
@@ -3952,6 +3953,16 @@ async function startServer() {
   // GET /api/ai/status — apakah chatbot AI aktif (tanpa membocorkan konfigurasi)
   app.get("/api/ai/status", (_req, res) => {
     res.json({ ai_enabled: isGeminiConfigured() });
+  });
+
+  // GET /api/admin/ai/diagnose — diagnostik aman khusus Super Admin (tanpa API key)
+  app.get("/api/admin/ai/diagnose", authenticateToken, requireRoles("super_admin"), async (_req, res) => {
+    try {
+      const diag = await diagnoseGemini();
+      res.json(diag);
+    } catch {
+      res.status(500).json({ error: "Gagal menjalankan diagnostik AI." });
+    }
   });
 
   // POST /api/ai/chat — butuh login. Riwayat dikelola klien (sesi sementara), tidak disimpan di DB.

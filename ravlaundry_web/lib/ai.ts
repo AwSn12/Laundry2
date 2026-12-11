@@ -24,7 +24,53 @@ export function isGeminiConfigured(): boolean {
 }
 
 function getModel(): string {
-  return (process.env.GEMINI_MODEL || "gemini-2.5-flash").trim();
+  return (process.env.GEMINI_MODEL || "gemini-2.5-flash").trim().replace(/^["']|["']$/g, "");
+}
+
+function getApiKey(): string {
+  return (process.env.GEMINI_API_KEY || "").trim().replace(/^["']|["']$/g, "");
+}
+
+export interface GeminiDiagnostic {
+  configured: boolean;
+  model: string;
+  httpStatus: number | null;
+  errorStatus: string | null;
+  errorCategory: string;
+  sanitizedMessage: string;
+  availableFlashModels?: string[];
+}
+
+function classifyGeminiError(httpStatus: number, errorStatus?: string | null): string {
+  const st = (errorStatus || "").toUpperCase();
+  if (httpStatus === 429 || st === "RESOURCE_EXHAUSTED") return "RATE_LIMIT_OR_QUOTA";
+  if (httpStatus === 401 || st === "UNAUTHENTICATED") return "INVALID_API_KEY";
+  if (httpStatus === 403 || st === "PERMISSION_DENIED") return "PERMISSION_OR_API_RESTRICTION";
+  if (httpStatus === 404 || st === "NOT_FOUND") return "MODEL_NOT_FOUND";
+  if (httpStatus === 400 || st === "INVALID_ARGUMENT") return "INVALID_REQUEST_OR_KEY";
+  if (httpStatus >= 500) return "UPSTREAM_SERVER_ERROR";
+  return "UPSTREAM_ERROR";
+}
+
+async function parseUpstreamError(res: Response): Promise<{
+  httpStatus: number;
+  errorStatus: string | null;
+  errorCategory: string;
+  sanitizedMessage: string;
+}> {
+  const httpStatus = res.status;
+  let errorStatus: string | null = null;
+  let rawMessage = "";
+  try {
+    const body: any = await res.json();
+    errorStatus = typeof body?.error?.status === "string" ? body.error.status : null;
+    rawMessage = typeof body?.error?.message === "string" ? body.error.message : "";
+  } catch {
+    rawMessage = "";
+  }
+  const errorCategory = classifyGeminiError(httpStatus, errorStatus);
+  const sanitizedMessage = sanitizeModelOutput(rawMessage).slice(0, 240);
+  return { httpStatus, errorStatus, errorCategory, sanitizedMessage };
 }
 
 function buildSystemInstruction(): string {
@@ -90,8 +136,9 @@ export async function askGemini(message: string, history: ChatTurn[]): Promise<s
     throw new AiError(503, "AI_NOT_CONFIGURED", "Layanan chatbot AI belum dikonfigurasi. Silakan coba FAQ atau hubungi admin.");
   }
 
-  const apiKey = process.env.GEMINI_API_KEY!.trim();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(getModel())}:generateContent`;
+  const apiKey = getApiKey();
+  const model = getModel();
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const contents = [...history, { role: "user" as const, text: message }].map((t) => ({
     role: t.role,
     parts: [{ text: t.text }],
@@ -113,11 +160,14 @@ export async function askGemini(message: string, history: ChatTurn[]): Promise<s
     });
 
     if (res.status === 429) {
+      const diag = await parseUpstreamError(res);
+      console.error("[AI] Gemini upstream 429", JSON.stringify({ model, ...diag }));
       throw new AiError(429, "AI_RATE_LIMITED", "Layanan AI sedang sibuk. Coba lagi beberapa saat lagi.");
     }
     if (!res.ok) {
-      // Jangan teruskan body error upstream (bisa memuat detail internal)
-      console.error(`[AI] Gemini upstream error HTTP ${res.status}`);
+      const diag = await parseUpstreamError(res);
+      // Log diagnostik aman (sudah disanitasi, tanpa API key) ke runtime logs; jangan teruskan ke pengguna
+      console.error("[AI] Gemini upstream error", JSON.stringify({ model, ...diag }));
       throw new AiError(502, "AI_UPSTREAM_ERROR", "Layanan AI sedang tidak tersedia. Silakan coba lagi nanti.");
     }
 
@@ -138,6 +188,88 @@ export async function askGemini(message: string, history: ChatTurn[]): Promise<s
     }
     console.error("[AI] Gemini request failed:", err?.name || "Error");
     throw new AiError(502, "AI_UNREACHABLE", "Tidak dapat menghubungi layanan AI. Silakan coba lagi nanti.");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function diagnoseGemini(): Promise<GeminiDiagnostic> {
+  const model = getModel();
+  if (!isGeminiConfigured()) {
+    return {
+      configured: false,
+      model,
+      httpStatus: null,
+      errorStatus: null,
+      errorCategory: "NOT_CONFIGURED",
+      sanitizedMessage: "GEMINI_API_KEY tidak terkonfigurasi.",
+    };
+  }
+
+  const apiKey = getApiKey();
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: "Balas singkat: OK" }] }],
+        generationConfig: { maxOutputTokens: 16 },
+      }),
+      signal: controller.signal,
+    });
+
+    if (res.ok) {
+      return {
+        configured: true,
+        model,
+        httpStatus: res.status,
+        errorStatus: null,
+        errorCategory: "OK",
+        sanitizedMessage: "Gemini API merespons normal.",
+      };
+    }
+
+    const diag = await parseUpstreamError(res);
+    let availableFlashModels: string[] | undefined;
+    try {
+      const mRes = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+        headers: { "x-goog-api-key": apiKey },
+      });
+      if (mRes.ok) {
+        const mBody: any = await mRes.json();
+        availableFlashModels = (mBody?.models || [])
+          .filter(
+            (m: any) =>
+              Array.isArray(m?.supportedGenerationMethods) &&
+              m.supportedGenerationMethods.includes("generateContent") &&
+              /gemini/i.test(String(m?.name || ""))
+          )
+          .map((m: any) => String(m.name).replace(/^models\//, ""))
+          .slice(0, 12);
+      }
+    } catch {
+      // ignore
+    }
+
+    return {
+      configured: true,
+      model,
+      ...diag,
+      availableFlashModels,
+    };
+  } catch (err: any) {
+    return {
+      configured: true,
+      model,
+      httpStatus: null,
+      errorStatus: err?.name || "ERROR",
+      errorCategory: err?.name === "AbortError" ? "TIMEOUT" : "NETWORK_ERROR",
+      sanitizedMessage: sanitizeModelOutput(String(err?.message || "Gagal menghubungi Gemini API")).slice(0, 200),
+    };
   } finally {
     clearTimeout(timer);
   }
