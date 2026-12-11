@@ -142,6 +142,53 @@ async function main() {
     const checkQuota = await req(`/api/promo/check?kode=${promoCode}&subtotal=35000&jarak=1`, { headers: hCust });
     assert(checkQuota.status === 400, `Promo rejected after max_penggunaan reached (400, got ${checkQuota.status})`);
 
+    // PUT /api/admin/promos/:id rejects invalid persen > 100
+    const badUpdatePromo = await req(`/api/admin/promos/${createdPromoId}`, {
+      method: "PUT",
+      headers: hAdmin,
+      body: JSON.stringify({ tipe_diskon: "persen", diskon: 150 }),
+    });
+    assert(badUpdatePromo.status === 400, `PUT promo rejects invalid percent > 100 (400, got ${badUpdatePromo.status})`);
+
+    // Atomic promo quota race condition check (reset quota to 2, fire 2 concurrent orders)
+    await req(`/api/admin/promos/${createdPromoId}`, {
+      method: "PUT",
+      headers: hAdmin,
+      body: JSON.stringify({ max_penggunaan: 2 }),
+    });
+    const racePayload = JSON.stringify({
+      id_layanan: targetLayanan.id_layanan,
+      id_mitra: targetMitraId,
+      berat_kg: kgNeeded,
+      alamat_pickup: "Jl. Race Test Batch 4",
+      alamat_delivery: "Jl. Race Test Batch 4",
+      pickup_latitude: -6.285,
+      pickup_longitude: 107.17,
+      delivery_latitude: -6.285,
+      delivery_longitude: 107.17,
+      tanggal_pickup: new Date().toISOString().slice(0, 10),
+      jam_pickup: "11:00",
+      metode_pembayaran: "BAYAR DI TEMPAT",
+      kode_promo: promoCode,
+    });
+    const [race1, race2] = await Promise.all([
+      req("/api/orders", { method: "POST", headers: hCust, body: racePayload }),
+      req("/api/orders", { method: "POST", headers: hCust, body: racePayload }),
+    ]);
+    const raceStatuses = [race1.status, race2.status].sort();
+    const raceOrderIds = [race1.body?.id_order, race2.body?.id_order].filter(Boolean);
+    assert(
+      raceStatuses[0] === 200 && raceStatuses[1] === 409,
+      `Atomic promo quota prevents race condition (expected [200,409], got ${JSON.stringify(raceStatuses)})`
+    );
+    // Clean up the 1 winning race order immediately
+    for (const rid of raceOrderIds) {
+      await prisma.notifikasi.deleteMany({ where: { id_order: rid } }).catch(() => {});
+      await prisma.tracking.deleteMany({ where: { id_order: rid } }).catch(() => {});
+      await prisma.pembayaran.deleteMany({ where: { id_order: rid } }).catch(() => {});
+      await prisma.order.delete({ where: { id_order: rid } }).catch(() => {});
+    }
+
     // ── 2. NOTIFICATIONS & RBAC & IDEMPOTENCY ─────────────────────────────
     console.log("\n[2] Notifications, Ownership RBAC & Idempotency");
     const merchNotifs = await req("/api/notifications", { headers: hMerch });
@@ -272,6 +319,12 @@ async function main() {
 
     const merchCsv = await req("/api/reports/export", { headers: hMerch });
     assert(merchCsv.status === 200 && typeof merchCsv.body === "string" && merchCsv.body.includes("Kode Order"), "Merchant CSV export succeeds (200)");
+
+    const badDateRep = await req("/api/reports/summary?from=invalid-date", { headers: hAdmin });
+    assert(badDateRep.status === 400, `Report rejects invalid date format (400, got ${badDateRep.status})`);
+
+    const reversedDateRep = await req("/api/reports/summary?from=2026-12-31&to=2026-01-01", { headers: hAdmin });
+    assert(reversedDateRep.status === 400, `Report rejects from > to range (400, got ${reversedDateRep.status})`);
   } finally {
     console.log("\n[Cleanup] Removing synthetic Batch 4 test records...");
     if (createdReviewId) {

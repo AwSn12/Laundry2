@@ -157,6 +157,7 @@ export default function UserDashboard() {
       setReviewOrder(null);
       setReviewRating(5);
       setReviewComment("");
+      fetchOrders();
     } catch (err: any) {
       toast.error(err?.response?.data?.error || "Gagal mengirim ulasan");
     } finally {
@@ -499,20 +500,25 @@ export default function UserDashboard() {
                         {order.status_order}
                       </Badge>
                     </div>
-                    {order.status_order === "selesai diterima" && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setReviewOrder(order);
-                          setReviewRating(5);
-                          setReviewComment("");
-                        }}
-                        className="border-amber-300 text-amber-600 hover:bg-amber-50 font-bold text-xs rounded-xl gap-1"
-                      >
-                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" /> Beri Ulasan
-                      </Button>
-                    )}
+                    {order.status_order === "selesai diterima" &&
+                      (order.has_review ? (
+                        <Badge className="bg-amber-50 text-amber-700 border border-amber-200 font-bold text-xs gap-1">
+                          <Star className="w-3 h-3 fill-amber-400 text-amber-400" /> Diulas ({order.review_rating || 5}★)
+                        </Badge>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setReviewOrder(order);
+                            setReviewRating(5);
+                            setReviewComment("");
+                          }}
+                          className="border-amber-300 text-amber-600 hover:bg-amber-50 font-bold text-xs rounded-xl gap-1"
+                        >
+                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" /> Beri Ulasan
+                        </Button>
+                      ))}
                     <Button
                       size="sm"
                       variant="outline"

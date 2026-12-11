@@ -169,7 +169,12 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
       backgroundColor: AppTheme.bgLight,
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: () => context.read<OrderProvider>().fetchOrders(),
+          onRefresh: () async {
+            await Future.wait([
+              context.read<OrderProvider>().fetchOrders(),
+              _loadUnreadNotifs(),
+            ]);
+          },
           child: CustomScrollView(
             slivers: [
               // AppBar

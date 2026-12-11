@@ -200,14 +200,63 @@ function Navbar() {
             )}
           </div>
 
-          {/* Mobile Menu Button */}
-          <div className="md:hidden flex items-center">
-            <button onClick={() => setIsOpen(!isOpen)} className="text-slate-600">
+          {/* Mobile Menu Button & Notification Bell */}
+          <div className="md:hidden flex items-center gap-2 relative">
+            {token && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifOpen(!notifOpen);
+                  if (!notifOpen) fetchNotifications();
+                }}
+                className="relative p-2 rounded-xl text-slate-600 hover:text-blue-600 hover:bg-blue-50"
+                aria-label="Notifikasi"
+              >
+                <Bell className="w-5 h-5" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+                    {unreadCount > 9 ? "9+" : unreadCount}
+                  </span>
+                )}
+              </button>
+            )}
+            <button onClick={() => setIsOpen(!isOpen)} className="text-slate-600" aria-label="Menu">
               {isOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
           </div>
         </div>
       </div>
+
+      {/* Mobile Notification Panel */}
+      {token && notifOpen && (
+        <div className="md:hidden px-4 pb-3 bg-white border-b border-slate-100 shadow-lg">
+          <div className="flex items-center justify-between py-2 border-b border-slate-100">
+            <span className="text-xs font-extrabold text-slate-800">Notifikasi ({unreadCount} baru)</span>
+            {unreadCount > 0 && (
+              <button type="button" onClick={markAllRead} className="text-xs font-semibold text-blue-600">
+                Tandai semua dibaca
+              </button>
+            )}
+          </div>
+          <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+            {notifications.length === 0 ? (
+              <p className="text-center text-xs text-slate-400 py-4">Belum ada notifikasi.</p>
+            ) : (
+              notifications.map((n) => (
+                <button
+                  key={n.id_notifikasi}
+                  type="button"
+                  onClick={() => !n.status_baca && markNotifRead(n.id_notifikasi)}
+                  className={`w-full text-left py-2.5 ${!n.status_baca ? "bg-blue-50/40" : ""}`}
+                >
+                  <p className="text-xs font-bold text-slate-800">{n.judul}</p>
+                  <p className="text-xs text-slate-500">{n.pesan}</p>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Mobile Menu */}
       <AnimatePresence>
@@ -220,6 +269,7 @@ function Navbar() {
           >
             <div className="px-4 pt-2 pb-6 space-y-4">
               <Link to="/" onClick={() => setIsOpen(false)} className="block text-sm font-medium text-slate-600">Home</Link>
+              <Link to="/laundry-terdekat" onClick={() => setIsOpen(false)} className="block text-sm font-medium text-slate-600">Laundry Terdekat</Link>
               <Link to="/#services" onClick={() => setIsOpen(false)} className="block text-sm font-medium text-slate-600">Layanan</Link>
               {token ? (
                 <>

@@ -68,7 +68,6 @@ export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<"orders" | "merchants" | "users" | "kurirs" | "finance" | "promos" | "reviews">("orders");
   const [promoForm, setPromoForm] = useState({
     kode_promo: "",
-    deskripsi: "",
     tipe_diskon: "nominal",
     diskon: "",
     min_transaksi: "0",
@@ -282,7 +281,6 @@ export default function AdminDashboard() {
       toast.success(`Promo ${promoForm.kode_promo} berhasil dibuat!`);
       setPromoForm({
         kode_promo: "",
-        deskripsi: "",
         tipe_diskon: "nominal",
         diskon: "",
         min_transaksi: "0",

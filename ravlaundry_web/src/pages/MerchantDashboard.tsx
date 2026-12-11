@@ -157,8 +157,18 @@ export default function MerchantDashboard() {
 
   const handleSaveLayanan = async (e: FormEvent) => {
     e.preventDefault();
-    if (!layananForm.nama_layanan || !layananForm.harga_per_kg) {
+    if (!layananForm.nama_layanan.trim() || !layananForm.harga_per_kg) {
       toast.error("Nama layanan dan harga per kg wajib diisi.");
+      return;
+    }
+    const harga = Number(layananForm.harga_per_kg);
+    const estimasi = Number(layananForm.estimasi_hari || 1);
+    if (!Number.isFinite(harga) || harga <= 0) {
+      toast.error("Harga per kg harus lebih besar dari 0.");
+      return;
+    }
+    if (!Number.isFinite(estimasi) || estimasi < 1) {
+      toast.error("Estimasi hari minimal 1 hari.");
       return;
     }
     try {
@@ -210,6 +220,11 @@ export default function MerchantDashboard() {
 
   const handleRequestPayout = async (e: FormEvent) => {
     e.preventDefault();
+    const nominal = Number(payoutForm.jumlah);
+    if (!Number.isFinite(nominal) || nominal <= 0) {
+      toast.error("Nominal pencairan harus lebih besar dari 0.");
+      return;
+    }
     try {
       setSubmittingPayout(true);
       await api.post("/payouts", {
