@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import {
@@ -25,6 +25,13 @@ import {
   ShieldAlert,
   BadgeCheck,
   CreditCard,
+  Tag,
+  Star,
+  Download,
+  Plus,
+  Trash2,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import api from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
@@ -56,7 +63,23 @@ export default function AdminDashboard() {
   const [users, setUsers] = useState<any[]>([]);
   const [kurirs, setKurirs] = useState<any[]>([]);
   const [financeData, setFinanceData] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<"orders" | "merchants" | "users" | "kurirs" | "finance">("orders");
+  const [promos, setPromos] = useState<any[]>([]);
+  const [reviews, setReviews] = useState<any[]>([]);
+  const [activeTab, setActiveTab] = useState<"orders" | "merchants" | "users" | "kurirs" | "finance" | "promos" | "reviews">("orders");
+  const [promoForm, setPromoForm] = useState({
+    kode_promo: "",
+    deskripsi: "",
+    tipe_diskon: "nominal",
+    diskon: "",
+    min_transaksi: "0",
+    max_diskon: "",
+    max_penggunaan: "",
+    tanggal_mulai: new Date().toISOString().slice(0, 10),
+    tanggal_berakhir: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+  });
+  const [reportFrom, setReportFrom] = useState("");
+  const [reportTo, setReportTo] = useState("");
+  const [reportStatus, setReportStatus] = useState("all");
   const [stats, setStats] = useState<Stats>({
     totalUsers: 0,
     totalKurirs: 0,
@@ -78,16 +101,20 @@ export default function AdminDashboard() {
   const fetchAll = async () => {
     try {
       setIsLoading(true);
-      const [ordersRes, statsRes, merchantsRes, usersRes, kurirsRes, financeRes] = await Promise.all([
+      const [ordersRes, statsRes, merchantsRes, usersRes, kurirsRes, financeRes, promosRes, reviewsRes] = await Promise.all([
         api.get("/admin/orders"),
         api.get("/admin/stats"),
         api.get("/admin/merchants"),
         api.get("/admin/users"),
         api.get("/admin/kurirs"),
         api.get("/admin/finance"),
+        api.get("/admin/promos"),
+        api.get("/admin/reviews"),
       ]);
       setOrders(ordersRes.data || []);
       setFinanceData(financeRes.data || null);
+      setPromos(promosRes.data || []);
+      setReviews(reviewsRes.data || []);
       setStats({
         totalUsers: statsRes.data?.totalUsers ?? 0,
         totalKurirs: statsRes.data?.totalKurirs ?? 0,
@@ -238,6 +265,90 @@ export default function AdminDashboard() {
       o.layanan?.nama_layanan?.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  const handleCreatePromo = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await api.post("/admin/promos", {
+        kode_promo: promoForm.kode_promo,
+        tipe_diskon: promoForm.tipe_diskon,
+        diskon: Number(promoForm.diskon),
+        min_transaksi: Number(promoForm.min_transaksi || 0),
+        max_diskon: promoForm.max_diskon ? Number(promoForm.max_diskon) : null,
+        max_penggunaan: promoForm.max_penggunaan ? Number(promoForm.max_penggunaan) : null,
+        tanggal_mulai: promoForm.tanggal_mulai,
+        tanggal_berakhir: promoForm.tanggal_berakhir,
+        status_promo: true,
+      });
+      toast.success(`Promo ${promoForm.kode_promo} berhasil dibuat!`);
+      setPromoForm({
+        kode_promo: "",
+        deskripsi: "",
+        tipe_diskon: "nominal",
+        diskon: "",
+        min_transaksi: "0",
+        max_diskon: "",
+        max_penggunaan: "",
+        tanggal_mulai: new Date().toISOString().slice(0, 10),
+        tanggal_berakhir: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+      });
+      fetchAll();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Gagal membuat promo");
+    }
+  };
+
+  const handleTogglePromo = async (promo: any) => {
+    try {
+      await api.put(`/admin/promos/${promo.id_promo}`, { status_promo: !promo.status_promo });
+      toast.success(`Status promo ${promo.kode_promo} diperbarui.`);
+      fetchAll();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Gagal memperbarui promo");
+    }
+  };
+
+  const handleDeletePromo = async (id: number) => {
+    if (!window.confirm("Hapus promo ini secara permanen?")) return;
+    try {
+      await api.delete(`/admin/promos/${id}`);
+      toast.success("Promo berhasil dihapus.");
+      fetchAll();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Gagal menghapus promo");
+    }
+  };
+
+  const handleModerateReview = async (id: number, isHidden: boolean) => {
+    try {
+      await api.patch(`/admin/reviews/${id}/moderate`, { is_hidden: isHidden });
+      toast.success(isHidden ? "Ulasan disembunyikan." : "Ulasan ditampilkan kembali.");
+      fetchAll();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Gagal memoderasi ulasan");
+    }
+  };
+
+  const handleExportAdminCsv = async () => {
+    try {
+      const params = new URLSearchParams();
+      if (reportFrom) params.set("from", reportFrom);
+      if (reportTo) params.set("to", reportTo);
+      if (reportStatus && reportStatus !== "all") params.set("status", reportStatus);
+      const res = await api.get(`/reports/export?${params.toString()}`, { responseType: "blob" });
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: "text/csv;charset=utf-8;" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", `laporan-super-admin-${new Date().toISOString().slice(0, 10)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success("Laporan CSV berhasil diunduh.");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Gagal mengekspor laporan CSV");
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-8">
       {/* Header */}
@@ -250,10 +361,15 @@ export default function AdminDashboard() {
             Pengawasan platform global, verifikasi mitra & pembayaran, serta intervensi kendala pesanan.
           </p>
         </div>
-        <Button onClick={fetchAll} variant="outline" className="border-slate-200 h-11 px-5 rounded-xl font-bold" disabled={isLoading}>
-          {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4 mr-2" />}
-          {!isLoading && "Refresh"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button onClick={handleExportAdminCsv} className="bg-blue-600 hover:bg-blue-700 text-white h-11 px-5 rounded-xl font-bold gap-2">
+            <Download className="w-4 h-4" /> Export Laporan CSV
+          </Button>
+          <Button onClick={fetchAll} variant="outline" className="border-slate-200 h-11 px-5 rounded-xl font-bold" disabled={isLoading}>
+            {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4 mr-2" />}
+            {!isLoading && "Refresh"}
+          </Button>
+        </div>
       </div>
 
       {/* Platform Entity Stats */}
@@ -336,6 +452,8 @@ export default function AdminDashboard() {
           { key: "users", label: `Kelola User (${users.length})` },
           { key: "kurirs", label: `Kelola Kurir (${kurirs.length})` },
           { key: "finance", label: `Keuangan & Payout (${financeData?.payouts?.length ?? 0})` },
+          { key: "promos", label: `Kelola Promo (${promos.length})` },
+          { key: "reviews", label: `Moderasi Review (${reviews.length})` },
         ].map((tab) => (
           <Button
             key={tab.key}
@@ -681,15 +799,214 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* Revenue Summary footer */}
-      <div className="flex items-center justify-between p-4 bg-white border border-slate-100 rounded-2xl shadow-sm">
+      {/* Tab: Promo Management */}
+      {activeTab === "promos" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <Card className="border-slate-100 shadow-sm rounded-3xl">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-lg font-black">
+                <Tag className="w-5 h-5 text-blue-600" /> Buat Promo Baru
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleCreatePromo} className="space-y-3">
+                <Input
+                  placeholder="Kode Promo (mis. HEMAT25)"
+                  value={promoForm.kode_promo}
+                  onChange={(e) => setPromoForm({ ...promoForm, kode_promo: e.target.value.toUpperCase() })}
+                  required
+                />
+                <select
+                  value={promoForm.tipe_diskon}
+                  onChange={(e) => setPromoForm({ ...promoForm, tipe_diskon: e.target.value })}
+                  className="w-full h-10 rounded-md border border-slate-200 px-3 text-sm bg-white"
+                >
+                  <option value="nominal">Nominal (Rp)</option>
+                  <option value="persen">Persentase (%)</option>
+                  <option value="ongkir">Potongan Ongkir (Rp)</option>
+                </select>
+                <Input
+                  type="number"
+                  placeholder="Nilai Diskon"
+                  value={promoForm.diskon}
+                  onChange={(e) => setPromoForm({ ...promoForm, diskon: e.target.value })}
+                  required
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <Input
+                    type="number"
+                    placeholder="Min. Transaksi"
+                    value={promoForm.min_transaksi}
+                    onChange={(e) => setPromoForm({ ...promoForm, min_transaksi: e.target.value })}
+                  />
+                  <Input
+                    type="number"
+                    placeholder="Maks. Diskon"
+                    value={promoForm.max_diskon}
+                    onChange={(e) => setPromoForm({ ...promoForm, max_diskon: e.target.value })}
+                  />
+                </div>
+                <Input
+                  type="number"
+                  placeholder="Batas Penggunaan (kosong = tanpa batas)"
+                  value={promoForm.max_penggunaan}
+                  onChange={(e) => setPromoForm({ ...promoForm, max_penggunaan: e.target.value })}
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <Input
+                    type="date"
+                    value={promoForm.tanggal_mulai}
+                    onChange={(e) => setPromoForm({ ...promoForm, tanggal_mulai: e.target.value })}
+                    required
+                  />
+                  <Input
+                    type="date"
+                    value={promoForm.tanggal_berakhir}
+                    onChange={(e) => setPromoForm({ ...promoForm, tanggal_berakhir: e.target.value })}
+                    required
+                  />
+                </div>
+                <Button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold gap-1">
+                  <Plus className="w-4 h-4" /> Simpan Promo
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-2 border-slate-100 shadow-sm rounded-3xl overflow-hidden">
+            <CardHeader>
+              <CardTitle>Daftar Promo Aktif & Riwayat ({promos.length})</CardTitle>
+            </CardHeader>
+            <CardContent className="p-0 overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="px-6">Kode</TableHead>
+                    <TableHead>Diskon</TableHead>
+                    <TableHead>Syarat & Kuota</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right px-6">Aksi</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {promos.map((p: any) => (
+                    <TableRow key={p.id_promo}>
+                      <TableCell className="px-6">
+                        <div className="font-mono font-bold text-blue-600">{p.kode_promo}</div>
+                        <div className="text-xs text-slate-400">Tipe: {p.tipe_diskon}</div>
+                      </TableCell>
+                      <TableCell className="font-bold">
+                        {p.tipe_diskon === "persen" ? `${p.diskon}%` : formatRp(p.diskon)}
+                      </TableCell>
+                      <TableCell className="text-xs text-slate-600">
+                        Min: {formatRp(p.min_transaksi || 0)}
+                        <br />
+                        Pakai: {p.jumlah_digunakan || 0} / {p.max_penggunaan ?? "∞"}
+                      </TableCell>
+                      <TableCell>
+                        <Badge className={p.status_promo ? "bg-emerald-100 text-emerald-700 border-none" : "bg-slate-100 text-slate-500 border-none"}>
+                          {p.status_promo ? "AKTIF" : "NONAKTIF"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right px-6 space-x-2">
+                        <Button size="sm" variant="outline" onClick={() => handleTogglePromo(p)}>
+                          {p.status_promo ? "Nonaktifkan" : "Aktifkan"}
+                        </Button>
+                        <Button size="sm" variant="ghost" className="text-red-500" onClick={() => handleDeletePromo(p.id_promo)}>
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* Tab: Review Moderation */}
+      {activeTab === "reviews" && (
+        <Card className="border-slate-100 shadow-sm rounded-3xl overflow-hidden">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Star className="w-5 h-5 text-amber-500 fill-amber-400" /> Moderasi Rating & Ulasan ({reviews.length})
+            </CardTitle>
+            <CardDescription>Super Admin dapat menyembunyikan ulasan yang melanggar kebijakan</CardDescription>
+          </CardHeader>
+          <CardContent className="p-0 overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="px-6">Pelanggan</TableHead>
+                  <TableHead>Rating</TableHead>
+                  <TableHead>Komentar</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right px-6">Moderasi</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {reviews.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-center py-10 text-slate-400">
+                      Belum ada ulasan pelanggan.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  reviews.map((r: any) => (
+                    <TableRow key={r.id_ulasan}>
+                      <TableCell className="px-6 font-bold">{r.user?.nama || `User #${r.id_user}`}</TableCell>
+                      <TableCell className="font-bold text-amber-500">{"★".repeat(r.rating)} ({r.rating})</TableCell>
+                      <TableCell className="text-sm text-slate-600 max-w-md">{r.komentar || "-"}</TableCell>
+                      <TableCell>
+                        <Badge className={r.is_hidden ? "bg-rose-100 text-rose-700 border-none" : "bg-emerald-100 text-emerald-700 border-none"}>
+                          {r.is_hidden ? "DISEMBUNYIKAN" : "TAMPIL"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right px-6">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleModerateReview(r.id_ulasan, !r.is_hidden)}
+                          className="gap-1"
+                        >
+                          {r.is_hidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                          {r.is_hidden ? "Tampilkan" : "Sembunyikan"}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Export Filter & Revenue Summary footer */}
+      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 p-4 bg-white border border-slate-100 rounded-2xl shadow-sm">
         <div className="flex items-center gap-2 text-slate-500">
           <TrendingUp className="w-4 h-4 text-blue-500" />
           <span className="text-sm font-medium">
-            Total pendapatan platform kumulatif dari {stats.completed} order selesai
+            Total pendapatan platform kumulatif dari {stats.completed} order selesai: <strong className="text-blue-600">{formatRp(stats.platformRevenue)}</strong>
           </span>
         </div>
-        <p className="text-lg font-black text-blue-600">{formatRp(stats.platformRevenue)}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input type="date" value={reportFrom} onChange={(e) => setReportFrom(e.target.value)} className="w-36 h-9 text-xs" />
+          <Input type="date" value={reportTo} onChange={(e) => setReportTo(e.target.value)} className="w-36 h-9 text-xs" />
+          <select
+            value={reportStatus}
+            onChange={(e) => setReportStatus(e.target.value)}
+            className="h-9 rounded-md border border-slate-200 px-2 text-xs bg-white"
+          >
+            <option value="all">Semua Status</option>
+            <option value="selesai diterima">Selesai Diterima</option>
+            <option value="dibatalkan">Dibatalkan</option>
+          </select>
+          <Button size="sm" onClick={handleExportAdminCsv} className="bg-blue-600 hover:bg-blue-700 text-white gap-1">
+            <Download className="w-3.5 h-3.5" /> CSV
+          </Button>
+        </div>
       </div>
     </div>
   );

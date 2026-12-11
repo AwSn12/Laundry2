@@ -474,4 +474,29 @@ class ApiService {
       'keterangan': keterangan,
     });
   }
+
+  // BATCH 4: NOTIFICATIONS & REVIEWS
+  static Future<Map<String, dynamic>> getNotifications({int limit = 30}) async {
+    final opts = await _authOptions();
+    final response = await _dio.get('${ApiEndpoints.notifications}?limit=$limit', options: opts);
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  static Future<void> markNotificationRead(int id) async {
+    final opts = await _authOptions();
+    await _dio.patch(ApiEndpoints.notificationRead(id), options: opts);
+  }
+
+  static Future<void> markAllNotificationsRead() async {
+    final opts = await _authOptions();
+    await _dio.patch(ApiEndpoints.notificationsReadAll, options: opts);
+  }
+
+  static Future<void> submitOrderReview(int orderId, int rating, {String? komentar}) async {
+    final opts = await _authOptions();
+    await _dio.post(ApiEndpoints.orderReview(orderId), options: opts, data: {
+      'rating': rating,
+      'komentar': komentar,
+    });
+  }
 }

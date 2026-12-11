@@ -129,6 +129,9 @@ model Notifikasi {
   id_user        Int
   judul          String
   pesan          String
+  tipe           String    @default("INFO")
+  id_order       Int?
+  event_key      String?   @unique
   status_baca    Boolean   @default(false)
   created_at     DateTime  @default(now())
 
@@ -142,7 +145,10 @@ model Promo {
   kode_promo           String    @unique
   tipe_diskon          String    @default("nominal")
   diskon               Float
+  min_transaksi        Float     @default(0)
   max_diskon           Float?
+  max_penggunaan       Int?
+  jumlah_digunakan     Int       @default(0)
   khusus_pengguna_baru Boolean   @default(false)
   id_layanan_khusus    Int?
   kategori_jarak       String?
@@ -190,14 +196,17 @@ model MitraLaundry {
 model Ulasan {
   id_ulasan      Int       @id @default(autoincrement())
   id_user        Int
-  id_order       Int
+  id_order       Int       @unique
+  id_mitra       Int?
   rating         Int
   komentar       String
+  is_hidden      Boolean   @default(false)
   tanggal_ulasan DateTime  @default(now())
 
   user           User      @relation(fields: [id_user], references: [id_user])
   order          Order     @relation(fields: [id_order], references: [id_order])
 
+  @@index([id_mitra])
   @@map("reviews")
 }
 

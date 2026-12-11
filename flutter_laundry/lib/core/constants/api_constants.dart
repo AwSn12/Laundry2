@@ -69,4 +69,10 @@ class ApiEndpoints {
   static const String merchantStats = '/api/merchant/stats';
   static const String merchantOrders = '/api/merchant/orders';
   static String merchantOrderStatus(int id) => '/api/merchant/orders/$id/status';
+
+  // BATCH 4: NOTIFICATIONS & REVIEWS
+  static const String notifications = '/api/notifications';
+  static String notificationRead(int id) => '/api/notifications/$id/read';
+  static const String notificationsReadAll = '/api/notifications/read-all';
+  static String orderReview(int id) => '/api/orders/$id/review';
 }

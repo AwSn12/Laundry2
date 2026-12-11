@@ -37,6 +37,11 @@ import {
   createPayoutRequest,
   processPayoutDecision,
 } from "./lib/finance.js";
+import {
+  sendNotification,
+  notifyAvailableCouriers,
+  notifySuperAdmins,
+} from "./lib/notifications.js";
 
 dotenv.config();
 
@@ -112,6 +117,8 @@ function formatOrder(order: any) {
     tingkat_kekotoran: order.tingkat_kekotoran ?? null,
     subtotal: Number(order.subtotal),
     ongkir: Number(order.ongkir),
+    kode_promo: order.kode_promo ?? null,
+    diskon: Number(order.diskon || 0),
     total_bayar: Number(order.total_bayar),
     alamat_pickup: order.alamat_pickup,
     alamat_delivery: order.alamat_delivery,
@@ -718,7 +725,19 @@ async function startServer() {
 
       const now = new Date();
       if (now < promo.tanggal_mulai || now > promo.tanggal_berakhir) {
-        return res.status(400).json({ error: "Kode promo sudah kadaluarsa." });
+        return res.status(400).json({ error: "Kode promo sudah kadaluarsa atau belum berlaku." });
+      }
+
+      if (promo.max_penggunaan != null && Number(promo.jumlah_digunakan || 0) >= Number(promo.max_penggunaan)) {
+        return res.status(400).json({ error: "Kuota penggunaan kode promo sudah habis." });
+      }
+
+      const sub = parseFloat(subtotal as string) || 0;
+      const minTransaksi = Number(promo.min_transaksi || 0);
+      if (minTransaksi > 0 && sub < minTransaksi) {
+        return res.status(400).json({
+          error: `Minimal transaksi untuk promo ini adalah Rp ${minTransaksi.toLocaleString("id-ID")}.`,
+        });
       }
 
       // Check khusus_pengguna_baru
@@ -752,7 +771,6 @@ async function startServer() {
 
       // Hitung diskon yang sebenarnya
       let diskonAkhir = 0;
-      const sub = parseFloat(subtotal as string) || 0;
       
       if (promo.tipe_diskon === "persen") {
         diskonAkhir = (promo.diskon / 100) * sub;
@@ -852,6 +870,7 @@ async function startServer() {
       const subtotal = berat * Number(layanan.harga_per_kg);
 
       let diskon = 0;
+      let appliedPromoId: number | null = null;
       if (kode_promo) {
         const promo = await (prisma as any).promo.findUnique({ where: { kode_promo: String(kode_promo).toUpperCase() } });
         if (promo && promo.status_promo) {
@@ -859,6 +878,12 @@ async function startServer() {
           let promoValid = true;
           
           if (now < promo.tanggal_mulai || now > promo.tanggal_berakhir) promoValid = false;
+          if (promoValid && promo.max_penggunaan != null && Number(promo.jumlah_digunakan || 0) >= Number(promo.max_penggunaan)) {
+            promoValid = false;
+          }
+          if (promoValid && Number(promo.min_transaksi || 0) > 0 && subtotal < Number(promo.min_transaksi)) {
+            promoValid = false;
+          }
           
           if (promoValid && promo.khusus_pengguna_baru) {
              const user = await prisma.user.findUnique({ where: { id_user: req.user.userId } });
@@ -888,6 +913,7 @@ async function startServer() {
               diskon = promo.diskon;
               if (promo.tipe_diskon === "ongkir" && diskon > ongkir) diskon = ongkir;
             }
+            if (diskon > 0) appliedPromoId = promo.id_promo;
           }
         }
       }
@@ -954,6 +980,13 @@ async function startServer() {
         },
       });
 
+      if (appliedPromoId && diskon > 0) {
+        await (prisma as any).promo.update({
+          where: { id_promo: appliedPromoId },
+          data: { jumlah_digunakan: { increment: 1 } },
+        });
+      }
+
       await logAudit(prisma, {
         userId: req.user.userId,
         role: req.user.role,
@@ -963,6 +996,32 @@ async function startServer() {
         detail: `Kode ${order.kode_order}, total Rp ${Math.round(total_bayar)}`,
         ipAddress: getClientIp(req),
       });
+
+      // Notifikasi idempoten untuk Customer & Merchant
+      await sendNotification(prisma, {
+        userId: req.user.userId,
+        judul: `Pesanan #${order.kode_order} Dibuat`,
+        pesan: `Pesanan Anda senilai Rp ${Math.round(total_bayar).toLocaleString("id-ID")} telah dibuat dan menunggu konfirmasi mitra.`,
+        tipe: "ORDER_CREATED",
+        orderId: order.id_order,
+        eventKey: `order_created:${order.id_order}:customer`,
+      });
+      if (order.id_mitra) {
+        const mitraOwner = await (prisma as any).mitraLaundry.findUnique({
+          where: { id: order.id_mitra },
+          select: { id_user: true, nama_laundry: true },
+        });
+        if (mitraOwner?.id_user) {
+          await sendNotification(prisma, {
+            userId: mitraOwner.id_user,
+            judul: `Pesanan Baru #${order.kode_order}`,
+            pesan: `Ada pesanan masuk baru (${berat} Kg) untuk ${mitraOwner.nama_laundry}. Segera konfirmasi pesanan.`,
+            tipe: "NEW_ORDER",
+            orderId: order.id_order,
+            eventKey: `order_created:${order.id_order}:merchant`,
+          });
+        }
+      }
 
       res.json(formatOrder({ ...order, tracking: [tracking] }));
     } catch (error: any) {
@@ -1118,6 +1177,45 @@ async function startServer() {
           pembayaran: true,
         },
       });
+
+      // Notifikasi perubahan status pesanan (idempoten per order + status)
+      if (finalOrder) {
+        await sendNotification(prisma, {
+          userId: finalOrder.id_user,
+          judul: `Status Pesanan #${finalOrder.kode_order}`,
+          pesan: `Pesanan Anda kini berstatus: ${status_order}.`,
+          tipe: "ORDER_STATUS",
+          orderId: finalOrder.id_order,
+          eventKey: `order_status:${finalOrder.id_order}:${status_order}:customer`,
+        });
+
+        if (status_order === "menunggu pickup") {
+          await notifyAvailableCouriers(prisma, {
+            orderId: finalOrder.id_order,
+            kodeOrder: finalOrder.kode_order,
+            status: status_order,
+            judul: `Tugas Pickup Baru #${finalOrder.kode_order}`,
+            pesan: `Pesanan siap dijemput di ${finalOrder.alamat_pickup}.`,
+          });
+        } else if (status_order === "siap dikirim") {
+          await notifyAvailableCouriers(prisma, {
+            orderId: finalOrder.id_order,
+            kodeOrder: finalOrder.kode_order,
+            status: status_order,
+            judul: `Tugas Pengantaran #${finalOrder.kode_order}`,
+            pesan: `Cucian selesai diproses dan siap diantar ke ${finalOrder.alamat_delivery}.`,
+          });
+        } else if (status_order === "dibatalkan" && finalOrder.mitra?.id_user) {
+          await sendNotification(prisma, {
+            userId: finalOrder.mitra.id_user,
+            judul: `Pesanan #${finalOrder.kode_order} Dibatalkan`,
+            pesan: `Pesanan #${finalOrder.kode_order} telah dibatalkan.`,
+            tipe: "ORDER_STATUS",
+            orderId: finalOrder.id_order,
+            eventKey: `order_status:${finalOrder.id_order}:dibatalkan:merchant`,
+          });
+        }
+      }
 
       res.json(formatOrder(finalOrder));
     } catch (error: any) {
@@ -1571,8 +1669,33 @@ async function startServer() {
 
     if (mappedStatus === "lunas") {
       await recordPaymentSettlement(prisma, order.id_order);
+      await sendNotification(prisma, {
+        userId: order.id_user,
+        judul: `Pembayaran #${order.kode_order} Berhasil`,
+        pesan: `Pembayaran sebesar Rp ${incomingGross.toLocaleString("id-ID")} telah terverifikasi LUNAS.`,
+        tipe: "PAYMENT_SUCCESS",
+        orderId: order.id_order,
+        eventKey: `payment:${order.id_order}:lunas`,
+      });
     } else if (mappedStatus === "refund") {
       await recordPaymentRefund(prisma, order.id_order, `Midtrans ${payload.transaction_status}`);
+      await sendNotification(prisma, {
+        userId: order.id_user,
+        judul: `Pembayaran #${order.kode_order} Direfund`,
+        pesan: `Dana pembayaran untuk pesanan #${order.kode_order} telah diproses refund.`,
+        tipe: "PAYMENT_REFUND",
+        orderId: order.id_order,
+        eventKey: `payment:${order.id_order}:refund`,
+      });
+    } else if (["expired", "gagal", "dibatalkan"].includes(mappedStatus)) {
+      await sendNotification(prisma, {
+        userId: order.id_user,
+        judul: `Pembayaran #${order.kode_order} ${mappedStatus.toUpperCase()}`,
+        pesan: `Transaksi pembayaran Anda berstatus ${mappedStatus}. Silakan lakukan pembayaran ulang jika diperlukan.`,
+        tipe: "PAYMENT_FAILED",
+        orderId: order.id_order,
+        eventKey: `payment:${order.id_order}:${mappedStatus}:${payload.transaction_id || "na"}`,
+      });
     }
 
     return { found: true as const, duplicate: false as const, orderId: order.id_order, mappedStatus };
@@ -2006,6 +2129,13 @@ async function startServer() {
         ipAddress: getClientIp(req),
       });
 
+      await notifySuperAdmins(prisma, {
+        judul: `Pengajuan Pencairan Dana #${payout.id_payout}`,
+        pesan: `${ownerType} mengajukan pencairan dana sebesar Rp ${Math.round(Number(payout.jumlah)).toLocaleString("id-ID")} ke ${payout.bank_name}.`,
+        tipe: "PAYOUT_REQUEST",
+        eventKeyPrefix: `payout_req:${payout.id_payout}`,
+      });
+
       res.status(201).json(payout);
     } catch (error: any) {
       res.status(error.statusCode || 500).json({ error: error.message });
@@ -2063,6 +2193,14 @@ async function startServer() {
         ipAddress: getClientIp(req),
       });
 
+      await sendNotification(prisma, {
+        userId: updated.id_user,
+        judul: `Pencairan Dana #${payoutId} Disetujui`,
+        pesan: `Pengajuan pencairan dana Rp ${Math.round(Number(updated.jumlah)).toLocaleString("id-ID")} telah disetujui (${updated.transfer_reference || "Manual"}).`,
+        tipe: "PAYOUT_APPROVED",
+        eventKey: `payout_approved:${payoutId}`,
+      });
+
       res.json(updated);
     } catch (error: any) {
       res.status(error.statusCode || 500).json({ error: error.message });
@@ -2089,6 +2227,14 @@ async function startServer() {
         entityId: payoutId,
         detail: updated.catatan_admin || "rejected",
         ipAddress: getClientIp(req),
+      });
+
+      await sendNotification(prisma, {
+        userId: updated.id_user,
+        judul: `Pencairan Dana #${payoutId} Ditolak`,
+        pesan: `Pengajuan pencairan dana Rp ${Math.round(Number(updated.jumlah)).toLocaleString("id-ID")} ditolak. Saldo telah dikembalikan. Alasan: ${updated.catatan_admin || "-"}.`,
+        tipe: "PAYOUT_REJECTED",
+        eventKey: `payout_rejected:${payoutId}`,
       });
 
       res.json(updated);
@@ -2446,23 +2592,45 @@ async function startServer() {
 
   app.get("/api/laundry-mitra", async (req, res) => {
     try {
-      const mitraList = await (prisma as any).mitraLaundry.findMany({
-        where: { status_verifikasi: true, status_aktif: true },
-        orderBy: { id: "asc" },
+      const [mitraList, reviewAgg] = await Promise.all([
+        (prisma as any).mitraLaundry.findMany({
+          where: { status_verifikasi: true, status_aktif: true },
+          orderBy: { id: "asc" },
+        }),
+        (prisma as any).ulasan.groupBy({
+          by: ["id_mitra"],
+          where: { is_hidden: false, id_mitra: { not: null } },
+          _avg: { rating: true },
+          _count: { rating: true },
+        }),
+      ]);
+      const ratingMap = new Map<number, { avg: number; count: number }>();
+      for (const r of reviewAgg) {
+        if (r.id_mitra != null) {
+          ratingMap.set(r.id_mitra, {
+            avg: Number((r._avg.rating || 0).toFixed(1)),
+            count: r._count.rating || 0,
+          });
+        }
+      }
+      const mapped = mitraList.map((m: any) => {
+        const stats = ratingMap.get(m.id);
+        return {
+          id: m.id,
+          nama_laundry: m.nama_laundry,
+          alamat: m.alamat,
+          latitude: Number(m.latitude),
+          longitude: Number(m.longitude),
+          harga_per_kg: Number(m.harga_per_kg),
+          status_aktif: m.status_aktif,
+          status_verifikasi: m.status_verifikasi,
+          jam_operasional: m.jam_operasional,
+          deskripsi: m.deskripsi,
+          foto_laundry: m.foto_laundry,
+          rating_avg: stats?.avg ?? 0,
+          review_count: stats?.count ?? 0,
+        };
       });
-      const mapped = mitraList.map((m: any) => ({
-        id: m.id,
-        nama_laundry: m.nama_laundry,
-        alamat: m.alamat,
-        latitude: Number(m.latitude),
-        longitude: Number(m.longitude),
-        harga_per_kg: Number(m.harga_per_kg),
-        status_aktif: m.status_aktif,
-        status_verifikasi: m.status_verifikasi,
-        jam_operasional: m.jam_operasional,
-        deskripsi: m.deskripsi,
-        foto_laundry: m.foto_laundry,
-      }));
       res.json(mapped);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -2472,11 +2640,22 @@ async function startServer() {
   app.get("/api/laundry-mitra/:id", async (req, res) => {
     try {
       const { id } = req.params;
-      const mitra = await (prisma as any).mitraLaundry.findUnique({
-        where: { id: parseInt(id) },
-      });
+      const mitraId = parseInt(id);
+      if (Number.isNaN(mitraId)) return res.status(400).json({ error: "ID mitra tidak valid." });
+      const [mitra, agg] = await Promise.all([
+        (prisma as any).mitraLaundry.findUnique({ where: { id: mitraId } }),
+        (prisma as any).ulasan.aggregate({
+          where: { id_mitra: mitraId, is_hidden: false },
+          _avg: { rating: true },
+          _count: { rating: true },
+        }),
+      ]);
       if (!mitra) return res.status(404).json({ error: "Mitra laundry tidak ditemukan." });
-      res.json(mitra);
+      res.json({
+        ...mitra,
+        rating_avg: Number((agg._avg.rating || 0).toFixed(1)),
+        review_count: agg._count.rating || 0,
+      });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -2707,6 +2886,43 @@ async function startServer() {
           keterangan: keterangan || `Pesanan diubah menjadi: ${status}`,
         },
       });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "ORDER_STATUS_UPDATED",
+        entity: "order",
+        entityId: order.id_order,
+        detail: `${order.status_order} -> ${status}`,
+        ipAddress: getClientIp(req),
+      });
+
+      await sendNotification(prisma, {
+        userId: order.id_user,
+        judul: `Status Pesanan #${order.kode_order}`,
+        pesan: `Mitra laundry memperbarui status pesanan Anda menjadi: ${status}.`,
+        tipe: "ORDER_STATUS",
+        orderId: order.id_order,
+        eventKey: `order_status:${order.id_order}:${status}:customer`,
+      });
+
+      if (status === "menunggu pickup") {
+        await notifyAvailableCouriers(prisma, {
+          orderId: order.id_order,
+          kodeOrder: order.kode_order,
+          status,
+          judul: `Tugas Pickup Baru #${order.kode_order}`,
+          pesan: `Pesanan siap dijemput di ${order.alamat_pickup}.`,
+        });
+      } else if (status === "siap dikirim") {
+        await notifyAvailableCouriers(prisma, {
+          orderId: order.id_order,
+          kodeOrder: order.kode_order,
+          status,
+          judul: `Tugas Pengantaran #${order.kode_order}`,
+          pesan: `Cucian selesai diproses dan siap diantar ke ${order.alamat_delivery}.`,
+        });
+      }
 
       res.json({ message: "Status pesanan berhasil diperbarui", status });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
@@ -3011,6 +3227,620 @@ async function startServer() {
       });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // BATCH 4 — NOTIFICATIONS, REVIEWS, PROMO MANAGEMENT & REPORTS / CSV EXPORT
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  // 1. NOTIFICATIONS
+  app.get("/api/notifications", authenticateToken, async (req: any, res: any) => {
+    try {
+      const limit = Math.min(Number(req.query.limit) || 50, 100);
+      const [items, unreadCount] = await Promise.all([
+        prisma.notifikasi.findMany({
+          where: { id_user: req.user.userId },
+          orderBy: { created_at: "desc" },
+          take: limit,
+        }),
+        prisma.notifikasi.count({
+          where: { id_user: req.user.userId, status_baca: false },
+        }),
+      ]);
+      res.json({ notifications: items, unreadCount });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.patch("/api/notifications/read-all", authenticateToken, async (req: any, res: any) => {
+    try {
+      const result = await prisma.notifikasi.updateMany({
+        where: { id_user: req.user.userId, status_baca: false },
+        data: { status_baca: true },
+      });
+      res.json({ message: "Semua notifikasi ditandai sudah dibaca.", updated: result.count });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.patch("/api/notifications/:id/read", authenticateToken, async (req: any, res: any) => {
+    try {
+      const notifId = parseInt(req.params.id);
+      if (Number.isNaN(notifId)) return res.status(400).json({ error: "ID notifikasi tidak valid." });
+
+      const existing = await prisma.notifikasi.findUnique({ where: { id_notifikasi: notifId } });
+      if (!existing) return res.status(404).json({ error: "Notifikasi tidak ditemukan." });
+      if (existing.id_user !== req.user.userId) {
+        return res.status(403).json({ error: "Akses ditolak. Notifikasi bukan milik Anda." });
+      }
+
+      const updated = await prisma.notifikasi.update({
+        where: { id_notifikasi: notifId },
+        data: { status_baca: true },
+      });
+      res.json(updated);
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  // 2. RATING & REVIEWS
+  app.post("/api/orders/:id/review", authenticateToken, requireRoles("customer"), async (req: any, res: any) => {
+    try {
+      const orderId = parseInt(req.params.id);
+      if (Number.isNaN(orderId)) return res.status(400).json({ error: "ID pesanan tidak valid." });
+
+      const rating = Number(req.body?.rating);
+      const komentar = req.body?.komentar != null ? String(req.body.komentar).trim() : null;
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+        return res.status(400).json({ error: "Rating harus berupa bilangan bulat antara 1 sampai 5." });
+      }
+
+      const order = await prisma.order.findUnique({
+        where: { id_order: orderId },
+        include: { mitra: true },
+      });
+      if (!order) return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+      if (order.id_user !== req.user.userId) {
+        return res.status(403).json({ error: "Akses ditolak. Pesanan bukan milik Anda." });
+      }
+      if (!["selesai diterima", "selesai"].includes(order.status_order)) {
+        return res.status(400).json({
+          error: "Ulasan hanya dapat diberikan setelah pesanan berstatus selesai diterima.",
+        });
+      }
+
+      const existingReview = await (prisma as any).ulasan.findUnique({
+        where: { id_order: orderId },
+      });
+      if (existingReview) {
+        return res.status(409).json({ error: "Anda sudah memberikan ulasan untuk pesanan ini." });
+      }
+
+      const review = await (prisma as any).ulasan.create({
+        data: {
+          id_user: req.user.userId,
+          id_order: orderId,
+          id_mitra: order.id_mitra ?? null,
+          rating,
+          komentar: komentar || "",
+          is_hidden: false,
+        },
+        include: {
+          user: { select: { id_user: true, nama: true } },
+        },
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "REVIEW_CREATED",
+        entity: "review",
+        entityId: review.id_ulasan,
+        detail: `order=${order.kode_order} rating=${rating}`,
+        ipAddress: getClientIp(req),
+      });
+
+      if (order.mitra?.id_user) {
+        await sendNotification(prisma, {
+          userId: order.mitra.id_user,
+          judul: `Ulasan Baru (${rating}★) #${order.kode_order}`,
+          pesan: komentar ? `"${komentar.slice(0, 120)}"` : `Pelanggan memberikan rating ${rating} bintang.`,
+          tipe: "NEW_REVIEW",
+          orderId: order.id_order,
+          eventKey: `review_created:${order.id_order}:merchant`,
+        });
+      }
+
+      res.status(201).json(review);
+    } catch (e: any) {
+      if (e?.code === "P2002") {
+        return res.status(409).json({ error: "Anda sudah memberikan ulasan untuk pesanan ini." });
+      }
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.get("/api/laundry-mitra/:id/reviews", async (req, res) => {
+    try {
+      const mitraId = parseInt(req.params.id);
+      if (Number.isNaN(mitraId)) return res.status(400).json({ error: "ID mitra tidak valid." });
+
+      const reviews = await (prisma as any).ulasan.findMany({
+        where: { id_mitra: mitraId, is_hidden: false },
+        include: { user: { select: { id_user: true, nama: true } } },
+        orderBy: { tanggal_ulasan: "desc" },
+      });
+
+      const totalReviews = reviews.length;
+      const averageRating =
+        totalReviews > 0
+          ? Number((reviews.reduce((sum: number, r: any) => sum + Number(r.rating), 0) / totalReviews).toFixed(1))
+          : 0;
+
+      res.json({ averageRating, totalReviews, reviews });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.get("/api/merchant/reviews", authenticateToken, requireRoles("merchant"), async (req: any, res: any) => {
+    try {
+      const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
+      if (!mitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
+
+      const reviews = await (prisma as any).ulasan.findMany({
+        where: { id_mitra: mitra.id, is_hidden: false },
+        include: { user: { select: { id_user: true, nama: true } } },
+        orderBy: { tanggal_ulasan: "desc" },
+      });
+
+      const totalReviews = reviews.length;
+      const averageRating =
+        totalReviews > 0
+          ? Number((reviews.reduce((sum: number, r: any) => sum + Number(r.rating), 0) / totalReviews).toFixed(1))
+          : 0;
+
+      res.json({ averageRating, totalReviews, reviews });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.get("/api/admin/reviews", authenticateToken, requireRoles("super_admin"), async (_req: any, res: any) => {
+    try {
+      const reviews = await (prisma as any).ulasan.findMany({
+        include: { user: { select: { id_user: true, nama: true, email: true } } },
+        orderBy: { tanggal_ulasan: "desc" },
+      });
+      res.json(reviews);
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.patch("/api/admin/reviews/:id/moderate", authenticateToken, requireRoles("super_admin"), async (req: any, res: any) => {
+    try {
+      const reviewId = parseInt(req.params.id);
+      if (Number.isNaN(reviewId)) return res.status(400).json({ error: "ID ulasan tidak valid." });
+
+      const isHidden = Boolean(req.body?.is_hidden);
+      const existing = await (prisma as any).ulasan.findUnique({ where: { id_ulasan: reviewId } });
+      if (!existing) return res.status(404).json({ error: "Ulasan tidak ditemukan." });
+
+      const updated = await (prisma as any).ulasan.update({
+        where: { id_ulasan: reviewId },
+        data: { is_hidden: isHidden },
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "REVIEW_MODERATED",
+        entity: "review",
+        entityId: reviewId,
+        detail: `is_hidden=${isHidden}`,
+        ipAddress: getClientIp(req),
+      });
+
+      res.json(updated);
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  // 3. PROMO MANAGEMENT — SUPER ADMIN CRUD
+  app.get("/api/admin/promos", authenticateToken, requireRoles("super_admin"), async (_req: any, res: any) => {
+    try {
+      const promos = await (prisma as any).promo.findMany({
+        orderBy: { id_promo: "desc" },
+      });
+      res.json(promos);
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post("/api/admin/promos", authenticateToken, requireRoles("super_admin"), async (req: any, res: any) => {
+    try {
+      const {
+        kode_promo,
+        tipe_diskon,
+        diskon,
+        min_transaksi,
+        max_diskon,
+        max_penggunaan,
+        khusus_pengguna_baru,
+        id_layanan_khusus,
+        kategori_jarak,
+        tanggal_mulai,
+        tanggal_berakhir,
+        status_promo,
+      } = req.body || {};
+
+      const kode = String(kode_promo || "").trim().toUpperCase();
+      if (!kode) {
+        return res.status(400).json({ error: "kode_promo wajib diisi." });
+      }
+      const tipe = String(tipe_diskon || "nominal").toLowerCase();
+      if (!["nominal", "persen", "ongkir"].includes(tipe)) {
+        return res.status(400).json({ error: "tipe_diskon harus salah satu dari: nominal, persen, ongkir." });
+      }
+      const nilaiDiskon = Number(diskon);
+      if (!Number.isFinite(nilaiDiskon) || nilaiDiskon <= 0) {
+        return res.status(400).json({ error: "diskon harus lebih besar dari 0." });
+      }
+      if (tipe === "persen" && nilaiDiskon > 100) {
+        return res.status(400).json({ error: "Diskon persentase maksimal 100%." });
+      }
+      const minTrx = Number(min_transaksi || 0);
+      if (!Number.isFinite(minTrx) || minTrx < 0) {
+        return res.status(400).json({ error: "min_transaksi tidak boleh negatif." });
+      }
+      const start = tanggal_mulai ? new Date(tanggal_mulai) : new Date();
+      const end = tanggal_berakhir ? new Date(tanggal_berakhir) : null;
+      if (!end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+        return res.status(400).json({ error: "tanggal_berakhir harus lebih besar dari tanggal_mulai." });
+      }
+      const maxUsage =
+        max_penggunaan !== undefined && max_penggunaan !== null && String(max_penggunaan).trim() !== ""
+          ? parseInt(String(max_penggunaan), 10)
+          : null;
+      if (maxUsage !== null && (Number.isNaN(maxUsage) || maxUsage <= 0)) {
+        return res.status(400).json({ error: "max_penggunaan harus berupa angka positif." });
+      }
+
+      const created = await (prisma as any).promo.create({
+        data: {
+          kode_promo: kode,
+          tipe_diskon: tipe,
+          diskon: nilaiDiskon,
+          min_transaksi: minTrx,
+          max_diskon: max_diskon !== undefined && max_diskon !== null && String(max_diskon) !== "" ? Number(max_diskon) : null,
+          max_penggunaan: maxUsage,
+          jumlah_digunakan: 0,
+          khusus_pengguna_baru: Boolean(khusus_pengguna_baru),
+          id_layanan_khusus: id_layanan_khusus ? Number(id_layanan_khusus) : null,
+          kategori_jarak: kategori_jarak || null,
+          tanggal_mulai: start,
+          tanggal_berakhir: end,
+          status_promo: status_promo !== undefined ? Boolean(status_promo) : true,
+        },
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "PROMO_CREATED",
+        entity: "promo",
+        entityId: created.id_promo,
+        detail: `kode=${created.kode_promo} tipe=${created.tipe_diskon} diskon=${created.diskon}`,
+        ipAddress: getClientIp(req),
+      });
+
+      res.status(201).json(created);
+    } catch (e: any) {
+      if (e?.code === "P2002") {
+        return res.status(409).json({ error: "Kode promo sudah digunakan." });
+      }
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.put("/api/admin/promos/:id", authenticateToken, requireRoles("super_admin"), async (req: any, res: any) => {
+    try {
+      const promoId = parseInt(req.params.id);
+      if (Number.isNaN(promoId)) return res.status(400).json({ error: "ID promo tidak valid." });
+
+      const existing = await (prisma as any).promo.findUnique({ where: { id_promo: promoId } });
+      if (!existing) return res.status(404).json({ error: "Promo tidak ditemukan." });
+
+      const b = req.body || {};
+      const data: any = {};
+      if (b.kode_promo !== undefined) data.kode_promo = String(b.kode_promo).trim().toUpperCase();
+      if (b.tipe_diskon !== undefined) {
+        const tipe = String(b.tipe_diskon).toLowerCase();
+        if (!["nominal", "persen", "ongkir"].includes(tipe)) {
+          return res.status(400).json({ error: "tipe_diskon tidak valid." });
+        }
+        data.tipe_diskon = tipe;
+      }
+      if (b.diskon !== undefined) {
+        const v = Number(b.diskon);
+        if (!Number.isFinite(v) || v <= 0) return res.status(400).json({ error: "diskon harus > 0." });
+        data.diskon = v;
+      }
+      if (b.min_transaksi !== undefined) {
+        const v = Number(b.min_transaksi);
+        if (!Number.isFinite(v) || v < 0) return res.status(400).json({ error: "min_transaksi tidak boleh negatif." });
+        data.min_transaksi = v;
+      }
+      if (b.max_diskon !== undefined) {
+        data.max_diskon = b.max_diskon === null || String(b.max_diskon) === "" ? null : Number(b.max_diskon);
+      }
+      if (b.max_penggunaan !== undefined) {
+        data.max_penggunaan = b.max_penggunaan === null || String(b.max_penggunaan) === "" ? null : parseInt(String(b.max_penggunaan), 10);
+      }
+      if (b.khusus_pengguna_baru !== undefined) data.khusus_pengguna_baru = Boolean(b.khusus_pengguna_baru);
+      if (b.tanggal_mulai !== undefined) data.tanggal_mulai = new Date(b.tanggal_mulai);
+      if (b.tanggal_berakhir !== undefined) data.tanggal_berakhir = new Date(b.tanggal_berakhir);
+      if (b.status_promo !== undefined) data.status_promo = Boolean(b.status_promo);
+
+      const updated = await (prisma as any).promo.update({
+        where: { id_promo: promoId },
+        data,
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "PROMO_UPDATED",
+        entity: "promo",
+        entityId: promoId,
+        detail: `kode=${updated.kode_promo} aktif=${updated.status_promo}`,
+        ipAddress: getClientIp(req),
+      });
+
+      res.json(updated);
+    } catch (e: any) {
+      if (e?.code === "P2002") return res.status(409).json({ error: "Kode promo sudah digunakan." });
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.delete("/api/admin/promos/:id", authenticateToken, requireRoles("super_admin"), async (req: any, res: any) => {
+    try {
+      const promoId = parseInt(req.params.id);
+      if (Number.isNaN(promoId)) return res.status(400).json({ error: "ID promo tidak valid." });
+
+      const existing = await (prisma as any).promo.findUnique({ where: { id_promo: promoId } });
+      if (!existing) return res.status(404).json({ error: "Promo tidak ditemukan." });
+
+      await (prisma as any).promo.delete({ where: { id_promo: promoId } });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "PROMO_DELETED",
+        entity: "promo",
+        entityId: promoId,
+        detail: `kode=${existing.kode_promo}`,
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({ message: "Promo berhasil dihapus." });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  // 4. REPORTS & CSV EXPORT (RBAC ketat per role)
+  async function buildScopedReport(req: any) {
+    const { from, to, status } = req.query;
+    const where: any = {};
+
+    if (from || to) {
+      where.created_at = {};
+      if (from) {
+        const dFrom = new Date(String(from));
+        if (!Number.isNaN(dFrom.getTime())) where.created_at.gte = dFrom;
+      }
+      if (to) {
+        const dTo = new Date(String(to));
+        if (!Number.isNaN(dTo.getTime())) {
+          dTo.setHours(23, 59, 59, 999);
+          where.created_at.lte = dTo;
+        }
+      }
+    }
+    if (status && String(status).trim() !== "" && String(status) !== "all") {
+      where.status_order = String(status).trim();
+    }
+
+    let scope = "GLOBAL";
+    if (isMerchant(req.user.role)) {
+      const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
+      if (!mitra) {
+        const err: any = new Error("Mitra tidak ditemukan.");
+        err.statusCode = 404;
+        throw err;
+      }
+      where.id_mitra = mitra.id;
+      scope = `MERCHANT:${mitra.id}`;
+    } else if (isCourier(req.user.role)) {
+      where.id_kurir = req.user.userId;
+      scope = `COURIER:${req.user.userId}`;
+    } else if (!isSuperAdmin(req.user.role)) {
+      const err: any = new Error("Akses ditolak. Pelanggan tidak memiliki akses laporan bisnis.");
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const [orders, cfg] = await Promise.all([
+      prisma.order.findMany({
+        where,
+        include: {
+          user: { select: { nama: true, email: true } },
+          mitra: { select: { nama_laundry: true } },
+          layanan: { select: { nama_layanan: true } },
+          pembayaran: { select: { status_pembayaran: true, metode_pembayaran: true, provider: true } },
+        },
+        orderBy: { created_at: "desc" },
+        take: 1000,
+      }),
+      getCommissionConfig(prisma),
+    ]);
+
+    let totalOmzet = 0;
+    let totalSubtotal = 0;
+    let totalOngkir = 0;
+    let totalPlatformCommission = 0;
+    let totalMerchantNet = 0;
+    let totalCourierIncome = 0;
+    let completedOrders = 0;
+    let cancelledOrders = 0;
+
+    const rows = orders.map((o: any) => {
+      const split = computeOrderSplit(
+        { subtotal: Number(o.subtotal), ongkir: Number(o.ongkir), diskon: Number(o.diskon || 0), total_bayar: Number(o.total_bayar) },
+        cfg
+      );
+      const isCancelled = ["dibatalkan", "ditolak merchant"].includes(o.status_order);
+      if (isCancelled) {
+        cancelledOrders++;
+      } else {
+        if (["selesai", "selesai diterima"].includes(o.status_order)) completedOrders++;
+        totalOmzet += Number(o.total_bayar);
+        totalSubtotal += Number(o.subtotal);
+        totalOngkir += Number(o.ongkir);
+        totalPlatformCommission += split.platformCommission + split.platformDeliveryShare;
+        totalMerchantNet += split.merchantNet;
+        totalCourierIncome += split.courierEarning;
+      }
+      return {
+        id_order: o.id_order,
+        kode_order: o.kode_order,
+        tanggal: o.created_at.toISOString(),
+        pelanggan: o.user?.nama || "-",
+        mitra: o.mitra?.nama_laundry || "-",
+        layanan: o.layanan?.nama_layanan || "-",
+        berat_kg: Number(o.berat_kg),
+        subtotal: Number(o.subtotal),
+        ongkir: Number(o.ongkir),
+        diskon: Number(o.diskon || 0),
+        total_bayar: Number(o.total_bayar),
+        komisi_platform: isCancelled ? 0 : split.platformCommission + split.platformDeliveryShare,
+        pendapatan_merchant: isCancelled ? 0 : split.merchantNet,
+        pendapatan_kurir: isCancelled ? 0 : split.courierEarning,
+        status_order: o.status_order,
+        status_pembayaran: o.pembayaran?.status_pembayaran || "belum bayar",
+        metode_pembayaran: o.pembayaran?.metode_pembayaran || o.metode_pembayaran,
+      };
+    });
+
+    return {
+      scope,
+      commission_config: cfg,
+      summary: {
+        totalOrders: orders.length,
+        completedOrders,
+        cancelledOrders,
+        totalOmzet: Math.round(totalOmzet),
+        totalSubtotal: Math.round(totalSubtotal),
+        totalOngkir: Math.round(totalOngkir),
+        totalPlatformCommission: Math.round(totalPlatformCommission),
+        totalMerchantNet: Math.round(totalMerchantNet),
+        totalCourierIncome: Math.round(totalCourierIncome),
+      },
+      rows,
+    };
+  }
+
+  function escapeCsvCell(val: any): string {
+    const s = String(val ?? "");
+    if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  }
+
+  app.get(
+    "/api/reports/summary",
+    authenticateToken,
+    requireRoles("super_admin", "merchant", "courier"),
+    async (req: any, res: any) => {
+      try {
+        const report = await buildScopedReport(req);
+        res.json(report);
+      } catch (e: any) {
+        res.status(e.statusCode || 500).json({ error: e.message });
+      }
+    }
+  );
+
+  app.get(
+    "/api/reports/export",
+    authenticateToken,
+    requireRoles("super_admin", "merchant", "courier"),
+    async (req: any, res: any) => {
+      try {
+        const report = await buildScopedReport(req);
+        const headers = [
+          "Kode Order",
+          "Tanggal",
+          "Pelanggan",
+          "Mitra Laundry",
+          "Layanan",
+          "Berat (Kg)",
+          "Subtotal",
+          "Ongkir",
+          "Diskon",
+          "Total Bayar",
+          "Komisi Platform",
+          "Pendapatan Merchant",
+          "Pendapatan Kurir",
+          "Status Order",
+          "Status Pembayaran",
+          "Metode Pembayaran",
+        ];
+
+        const lines = [
+          headers.map(escapeCsvCell).join(","),
+          ...report.rows.map((r: any) =>
+            [
+              r.kode_order,
+              r.tanggal,
+              r.pelanggan,
+              r.mitra,
+              r.layanan,
+              r.berat_kg,
+              r.subtotal,
+              r.ongkir,
+              r.diskon,
+              r.total_bayar,
+              r.komisi_platform,
+              r.pendapatan_merchant,
+              r.pendapatan_kurir,
+              r.status_order,
+              r.status_pembayaran,
+              r.metode_pembayaran,
+            ]
+              .map(escapeCsvCell)
+              .join(",")
+          ),
+        ];
+
+        const csv = "\uFEFF" + lines.join("\r\n");
+        const filename = `ravlaundry-report-${report.scope.toLowerCase().replace(":", "-")}-${new Date().toISOString().slice(0, 10)}.csv`;
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+        res.send(csv);
+      } catch (e: any) {
+        res.status(e.statusCode || 500).json({ error: e.message });
+      }
+    }
+  );
 
   // ═══════════════════════════════════════════════════════════════════════════
   // HEALTH CHECK

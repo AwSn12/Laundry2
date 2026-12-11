@@ -1,5 +1,5 @@
 import { BrowserRouter as Router, Routes, Route, Link, useNavigate } from "react-router-dom";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
@@ -7,18 +7,59 @@ import RegisterPage from "./pages/RegisterPage";
 import UserDashboard from "./pages/UserDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
 import KurirDashboard from "./pages/KurirDashboard";
+import MerchantDashboard from "./pages/MerchantDashboard";
 import OrderPage from "./pages/OrderPage";
 import TrackingPage from "./pages/TrackingPage";
 import LaundryTerdekat from "./pages/LaundryTerdekat";
 import { Button } from "./components/ui/button";
-import { WashingMachine, LogOut, Menu, X, Navigation } from "lucide-react";
+import { WashingMachine, LogOut, Menu, X, Navigation, Bell, CheckCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import api from "./lib/api";
 
 function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<any[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const token = localStorage.getItem("token");
   const user = JSON.parse(localStorage.getItem("user") || "null");
   const navigate = useNavigate();
+
+  const fetchNotifications = async () => {
+    if (!localStorage.getItem("token")) return;
+    try {
+      const res = await api.get("/notifications?limit=20");
+      setNotifications(res.data?.notifications || []);
+      setUnreadCount(Number(res.data?.unreadCount || 0));
+    } catch {
+      // silent
+    }
+  };
+
+  useEffect(() => {
+    if (!token) return;
+    fetchNotifications();
+    const timer = setInterval(fetchNotifications, 30000);
+    return () => clearInterval(timer);
+  }, [token]);
+
+  const markNotifRead = async (id: number) => {
+    try {
+      await api.patch(`/notifications/${id}/read`);
+      fetchNotifications();
+    } catch {
+      // silent
+    }
+  };
+
+  const markAllRead = async () => {
+    try {
+      await api.patch("/notifications/read-all");
+      fetchNotifications();
+    } catch {
+      // silent
+    }
+  };
 
   const normalizedRole = (() => {
     const raw = (user?.role_key || user?.role || "").toString().toUpperCase();
@@ -31,9 +72,11 @@ function Navbar() {
   const dashboardPath =
     normalizedRole === "super_admin"
       ? "/admin"
-      : normalizedRole === "courier"
-        ? "/kurir"
-        : "/dashboard";
+      : normalizedRole === "merchant"
+        ? "/merchant"
+        : normalizedRole === "courier"
+          ? "/kurir"
+          : "/dashboard";
 
   const handleLogout = () => {
     localStorage.removeItem("token");
@@ -74,8 +117,64 @@ function Navbar() {
                 >
                   Dashboard
                 </Link>
-                <div className="flex items-center space-x-4 ml-4 pl-4 border-l border-slate-200">
-                  <div className="flex flex-col items-end mr-2">
+                <div className="flex items-center space-x-3 ml-4 pl-4 border-l border-slate-200 relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifOpen(!notifOpen);
+                      if (!notifOpen) fetchNotifications();
+                    }}
+                    className="relative p-2 rounded-xl text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
+                    title="Notifikasi"
+                  >
+                    <Bell className="w-5 h-5" />
+                    {unreadCount > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+                        {unreadCount > 9 ? "9+" : unreadCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {notifOpen && (
+                    <div className="absolute right-0 top-12 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-100 z-50 overflow-hidden">
+                      <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-slate-50/70">
+                        <span className="text-sm font-extrabold text-slate-800">Notifikasi ({unreadCount} baru)</span>
+                        {unreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={markAllRead}
+                            className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1 cursor-pointer"
+                          >
+                            <CheckCheck className="w-3.5 h-3.5" /> Tandai semua dibaca
+                          </button>
+                        )}
+                      </div>
+                      <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                        {notifications.length === 0 ? (
+                          <p className="text-center text-xs text-slate-400 py-8">Belum ada notifikasi.</p>
+                        ) : (
+                          notifications.map((n) => (
+                            <button
+                              key={n.id_notifikasi}
+                              type="button"
+                              onClick={() => !n.status_baca && markNotifRead(n.id_notifikasi)}
+                              className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors cursor-pointer ${
+                                !n.status_baca ? "bg-blue-50/50" : "bg-white"
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="text-xs font-bold text-slate-800">{n.judul}</p>
+                                {!n.status_baca && <span className="w-2 h-2 rounded-full bg-blue-600 mt-1 shrink-0" />}
+                              </div>
+                              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">{n.pesan}</p>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col items-end mr-1">
                     <span className="text-xs font-bold text-slate-900 leading-none">{user?.nama}</span>
                     <span className="text-[10px] font-bold text-blue-600 tracking-wider uppercase">
                       {normalizedRole.replace("_", " ")}
@@ -158,6 +257,7 @@ export default function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/dashboard" element={<UserDashboard />} />
+            <Route path="/merchant" element={<MerchantDashboard />} />
             <Route path="/admin" element={<AdminDashboard />} />
             <Route path="/kurir" element={<KurirDashboard />} />
             <Route path="/order" element={<OrderPage />} />

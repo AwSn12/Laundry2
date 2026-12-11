@@ -19,6 +19,7 @@ class UserDashboardScreen extends StatefulWidget {
 
 class _UserDashboardScreenState extends State<UserDashboardScreen> {
   Map<String, dynamic>? _featuredPromo;
+  int _unreadNotifCount = 0;
 
   @override
   void initState() {
@@ -26,7 +27,99 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<OrderProvider>().fetchOrders();
       _loadFeaturedPromo();
+      _loadUnreadNotifs();
     });
+  }
+
+  Future<void> _loadUnreadNotifs() async {
+    try {
+      final data = await ApiService.getNotifications(limit: 20);
+      if (mounted) {
+        setState(() => _unreadNotifCount = (data['unreadCount'] as num?)?.toInt() ?? 0);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _showNotificationsSheet() async {
+    try {
+      final data = await ApiService.getNotifications(limit: 30);
+      final List<dynamic> items = (data['notifications'] as List?) ?? [];
+      if (!mounted) return;
+      await showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        builder: (ctx) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.6,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Notifikasi', style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w800)),
+                      TextButton(
+                        onPressed: () async {
+                          await ApiService.markAllNotificationsRead();
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          _loadUnreadNotifs();
+                        },
+                        child: const Text('Tandai Semua Dibaca'),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: items.isEmpty
+                      ? Center(
+                          child: Text('Belum ada notifikasi.', style: GoogleFonts.inter(color: AppTheme.textMid)),
+                        )
+                      : ListView.separated(
+                          itemCount: items.length,
+                          separatorBuilder: (_, _) => const Divider(height: 1),
+                          itemBuilder: (_, i) {
+                            final n = items[i] as Map<String, dynamic>;
+                            final bool isRead = n['status_baca'] == true;
+                            return ListTile(
+                              tileColor: isRead ? Colors.white : const Color(0xFFEFF6FF),
+                              leading: Icon(
+                                Icons.notifications_active_outlined,
+                                color: isRead ? AppTheme.textLight : AppTheme.primary,
+                              ),
+                              title: Text(
+                                '${n['judul'] ?? ''}',
+                                style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  fontWeight: isRead ? FontWeight.w600 : FontWeight.w800,
+                                ),
+                              ),
+                              subtitle: Text('${n['pesan'] ?? ''}', style: GoogleFonts.inter(fontSize: 12)),
+                              onTap: () async {
+                                if (!isRead && n['id_notifikasi'] != null) {
+                                  await ApiService.markNotificationRead((n['id_notifikasi'] as num).toInt());
+                                  _loadUnreadNotifs();
+                                }
+                              },
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memuat notifikasi: $e'), backgroundColor: AppTheme.error),
+      );
+    }
   }
 
   Future<void> _loadFeaturedPromo() async {
@@ -92,21 +185,31 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                   ],
                 ),
                 actions: [
-                  IconButton(
-                    icon: const Icon(Icons.notifications_outlined),
-                    onPressed: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            activeOrders.isEmpty
-                                ? 'Belum ada pembaruan pesanan aktif saat ini.'
-                                : 'Anda memiliki ${activeOrders.length} pesanan aktif. Ketuk order untuk melacak status terbaru.',
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.notifications_outlined),
+                        onPressed: _showNotificationsSheet,
+                        color: AppTheme.textMid,
+                      ),
+                      if (_unreadNotifCount > 0)
+                        Positioned(
+                          right: 6,
+                          top: 6,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: AppTheme.error,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              _unreadNotifCount > 9 ? '9+' : '$_unreadNotifCount',
+                              style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                            ),
                           ),
-                          backgroundColor: AppTheme.primary,
                         ),
-                      );
-                    },
-                    color: AppTheme.textMid,
+                    ],
                   ),
                   PopupMenuButton(
                     icon: CircleAvatar(
@@ -311,6 +414,9 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                           statusBg: order.statusOrder == 'selesai diterima' ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
                           statusColor: order.statusOrder == 'selesai diterima' ? AppTheme.success : AppTheme.error,
                           onReorder: () => _handleReorder(context, order),
+                          onReview: order.statusOrder == 'selesai diterima'
+                              ? () => _handleReviewOrder(context, order)
+                              : null,
                         )),
                       ],
                       const SizedBox(height: 80),
@@ -382,6 +488,73 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
       );
     }
   }
+
+  Future<void> _handleReviewOrder(BuildContext context, OrderModel order) async {
+    int selectedRating = 5;
+    final commentCtrl = TextEditingController();
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Beri Ulasan #${order.kodeOrder}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(5, (idx) {
+                  final star = idx + 1;
+                  return IconButton(
+                    icon: Icon(
+                      star <= selectedRating ? Icons.star_rounded : Icons.star_border_rounded,
+                      color: const Color(0xFFF59E0B),
+                      size: 32,
+                    ),
+                    onPressed: () => setDialogState(() => selectedRating = star),
+                  );
+                }),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: commentCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  hintText: 'Tulis pengalaman laundry Anda (opsional)...',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+              child: const Text('Kirim Ulasan'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (submitted != true || !context.mounted) {
+      commentCtrl.dispose();
+      return;
+    }
+    try {
+      await ApiService.submitOrderReview(order.idOrder, selectedRating, komentar: commentCtrl.text.trim());
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Terima kasih! Ulasan $selectedRating★ berhasil dikirim.'), backgroundColor: AppTheme.success),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengirim ulasan: $e'), backgroundColor: AppTheme.error),
+      );
+    } finally {
+      commentCtrl.dispose();
+    }
+  }
 }
 
 class _StatCard extends StatelessWidget {
@@ -415,6 +588,7 @@ class _OrderCard extends StatelessWidget {
   final Color statusBg, statusColor;
   final VoidCallback? onCancel;
   final VoidCallback? onReorder;
+  final VoidCallback? onReview;
 
   const _OrderCard({
     required this.order,
@@ -422,6 +596,7 @@ class _OrderCard extends StatelessWidget {
     required this.statusColor,
     this.onCancel,
     this.onReorder,
+    this.onReview,
   });
 
   @override
@@ -504,6 +679,13 @@ class _OrderCard extends StatelessWidget {
                         icon: const Icon(Icons.cancel_outlined, size: 15),
                         label: Text('Batalkan', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 12)),
                         style: TextButton.styleFrom(foregroundColor: AppTheme.error),
+                      ),
+                    if (onReview != null)
+                      TextButton.icon(
+                        onPressed: onReview,
+                        icon: const Icon(Icons.star_outline, size: 15),
+                        label: Text('Ulas', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 12)),
+                        style: TextButton.styleFrom(foregroundColor: const Color(0xFFD97706)),
                       ),
                     if (onReorder != null)
                       TextButton.icon(

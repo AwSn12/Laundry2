@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import {
@@ -62,6 +62,10 @@ export default function UserDashboard() {
   const [promoIndex, setPromoIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
+  const [reviewOrder, setReviewOrder] = useState<any>(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState("");
+  const [submittingReview, setSubmittingReview] = useState(false);
   const user = JSON.parse(localStorage.getItem("user") || "null");
   const navigate = useNavigate();
 
@@ -137,6 +141,26 @@ export default function UserDashboard() {
       fetchOrders();
     } catch (err: any) {
       toast.error(err?.response?.data?.error || "Gagal membuat pesanan ulang");
+    }
+  };
+
+  const handleSubmitReview = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!reviewOrder) return;
+    try {
+      setSubmittingReview(true);
+      await api.post(`/orders/${reviewOrder.id_order}/review`, {
+        rating: reviewRating,
+        komentar: reviewComment,
+      });
+      toast.success(`Terima kasih! Ulasan ${reviewRating}★ untuk #${reviewOrder.kode_order} berhasil dikirim.`);
+      setReviewOrder(null);
+      setReviewRating(5);
+      setReviewComment("");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Gagal mengirim ulasan");
+    } finally {
+      setSubmittingReview(false);
     }
   };
 
@@ -475,6 +499,20 @@ export default function UserDashboard() {
                         {order.status_order}
                       </Badge>
                     </div>
+                    {order.status_order === "selesai diterima" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setReviewOrder(order);
+                          setReviewRating(5);
+                          setReviewComment("");
+                        }}
+                        className="border-amber-300 text-amber-600 hover:bg-amber-50 font-bold text-xs rounded-xl gap-1"
+                      >
+                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" /> Beri Ulasan
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"
@@ -490,6 +528,69 @@ export default function UserDashboard() {
           )
         )}
       </div>
+
+      {/* Review Modal */}
+      {reviewOrder && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex justify-between items-center border-b pb-3">
+              <h3 className="text-lg font-extrabold text-slate-900">
+                Beri Ulasan #{reviewOrder.kode_order}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReviewOrder(null)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleSubmitReview} className="space-y-4">
+              <div>
+                <p className="text-xs font-bold text-slate-600 mb-2">Pilih Rating Bintang</p>
+                <div className="flex gap-2">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      onClick={() => setReviewRating(star)}
+                      className="p-2 rounded-xl hover:bg-amber-50 cursor-pointer"
+                    >
+                      <Star
+                        className={`w-7 h-7 ${
+                          star <= reviewRating ? "fill-amber-400 text-amber-400" : "text-slate-300"
+                        }`}
+                      />
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-600">Komentar Ulasan (Opsional)</label>
+                <textarea
+                  rows={3}
+                  value={reviewComment}
+                  onChange={(e) => setReviewComment(e.target.value)}
+                  placeholder="Bagikan pengalaman laundry Anda..."
+                  className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setReviewOrder(null)}>
+                  Batal
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={submittingReview}
+                  className="bg-blue-600 hover:bg-blue-700 text-white font-bold"
+                >
+                  {submittingReview ? "Mengirim..." : "Kirim Ulasan"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -44,8 +44,7 @@ export default function LoginPage() {
       } else if (roleKey === "KURIR" || roleKey === "COURIER") {
         navigate("/kurir");
       } else if (roleKey === "MERCHANT" || roleKey === "ADMIN_LAUNDRY") {
-        toast.info("Akun Mitra Laundry: kelola pesanan & layanan melalui aplikasi Android RAVLaundry.");
-        navigate("/dashboard");
+        navigate("/merchant");
       } else {
         navigate("/dashboard");
       }
