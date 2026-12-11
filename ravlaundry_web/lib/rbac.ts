@@ -68,6 +68,12 @@ export const CUSTOMER_CANCELLABLE_FROM = [
   "menunggu pickup",
 ];
 
+export const TERMINAL_ORDER_STATUSES = [
+  "dibatalkan",
+  "ditolak merchant",
+  "selesai diterima",
+];
+
 /**
  * Hapus field sensitif (password) dan sertakan role_key standar.
  */

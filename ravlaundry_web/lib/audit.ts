@@ -11,6 +11,20 @@ export interface AuditInput {
   ipAddress?: string | null;
 }
 
+const SENSITIVE_PATTERNS = [
+  /(password|passwd|pwd|secret|jwt|token|authorization|bearer)\s*[:=]\s*[^\s,;]+/gi,
+  /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+];
+
+export function redactSensitiveText(text?: string | null): string | null {
+  if (!text) return null;
+  let cleaned = String(text);
+  for (const pattern of SENSITIVE_PATTERNS) {
+    cleaned = cleaned.replace(pattern, "[REDACTED]");
+  }
+  return cleaned.slice(0, 500);
+}
+
 export async function logAudit(prisma: PrismaClient, input: AuditInput): Promise<void> {
   try {
     await (prisma as any).auditLog.create({
@@ -20,7 +34,7 @@ export async function logAudit(prisma: PrismaClient, input: AuditInput): Promise
         action: input.action,
         entity: input.entity,
         entity_id: input.entityId != null ? String(input.entityId) : null,
-        detail: input.detail ?? null,
+        detail: redactSensitiveText(input.detail),
         ip_address: input.ipAddress ?? null,
       },
     });

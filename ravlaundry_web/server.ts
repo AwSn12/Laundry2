@@ -17,6 +17,7 @@ import {
   KURIR_ALLOWED_STATUSES,
   SUPER_ADMIN_ALLOWED_STATUSES,
   CUSTOMER_CANCELLABLE_FROM,
+  TERMINAL_ORDER_STATUSES,
 } from "./lib/rbac.js";
 import { logAudit, getClientIp } from "./lib/audit.js";
 
@@ -28,24 +29,34 @@ const __dirname = path.dirname(__filename);
 const prisma = new PrismaClient();
 const JWT_SECRET = process.env.JWT_SECRET || "super-secret-laundry-key";
 
-const DEFAULT_SYSTEM_SETTINGS: Record<string, { value: string; description: string }> = {
-  platform_commission_percent: {
-    value: "10",
-    description: "Persentase komisi platform dari transaksi laundry (%)",
-  },
+const DEFAULT_SYSTEM_SETTINGS: Record<string, { value: string; description: string; scope: "public" | "internal" }> = {
   delivery_fee_per_km: {
     value: "5000",
     description: "Tarif ongkos kirim per kilometer (Rp)",
-  },
-  courier_commission_percent: {
-    value: "80",
-    description: "Persentase ongkir yang menjadi pendapatan kurir (%)",
+    scope: "public",
   },
   min_order_kg: {
     value: "1",
     description: "Berat minimal pesanan laundry (Kg)",
+    scope: "public",
+  },
+  platform_commission_percent: {
+    value: "10",
+    description: "Persentase komisi platform dari transaksi laundry (%)",
+    scope: "internal",
+  },
+  courier_commission_percent: {
+    value: "80",
+    description: "Persentase ongkir yang menjadi pendapatan kurir (%)",
+    scope: "internal",
   },
 };
+
+const PUBLIC_SETTING_KEYS = new Set(
+  Object.entries(DEFAULT_SYSTEM_SETTINGS)
+    .filter(([, meta]) => meta.scope === "public")
+    .map(([key]) => key)
+);
 
 async function getDeliveryFeePerKm(): Promise<number> {
   try {
@@ -441,6 +452,7 @@ async function startServer() {
   app.put("/api/addresses/:id", authenticateToken, async (req: any, res) => {
     try {
       const idAlamat = parseInt(req.params.id);
+      if (Number.isNaN(idAlamat)) return res.status(400).json({ error: "ID alamat tidak valid." });
       const existing = await (prisma as any).userAddress.findUnique({ where: { id_alamat: idAlamat } });
       if (!existing) return res.status(404).json({ error: "Alamat tidak ditemukan." });
       if (existing.id_user !== req.user.userId) {
@@ -474,6 +486,7 @@ async function startServer() {
   app.delete("/api/addresses/:id", authenticateToken, async (req: any, res) => {
     try {
       const idAlamat = parseInt(req.params.id);
+      if (Number.isNaN(idAlamat)) return res.status(400).json({ error: "ID alamat tidak valid." });
       const existing = await (prisma as any).userAddress.findUnique({ where: { id_alamat: idAlamat } });
       if (!existing) return res.status(404).json({ error: "Alamat tidak ditemukan." });
       if (existing.id_user !== req.user.userId) {
@@ -884,9 +897,15 @@ async function startServer() {
       }
 
       const orderId = parseInt(id);
+      if (Number.isNaN(orderId)) return res.status(400).json({ error: "ID pesanan tidak valid." });
       const existingOrder = await prisma.order.findUnique({ where: { id_order: orderId } });
       if (!existingOrder) {
         return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+      }
+      if (TERMINAL_ORDER_STATUSES.includes(existingOrder.status_order)) {
+        return res.status(400).json({
+          error: `Pesanan berstatus final (${existingOrder.status_order}) tidak dapat diubah lagi.`,
+        });
       }
 
       const updateData: any = { status_order };
@@ -898,9 +917,9 @@ async function startServer() {
         if (status_order !== "dibatalkan") {
           return res.status(403).json({ error: "Pelanggan hanya dapat membatalkan pesanan." });
         }
-        if (!CUSTOMER_CANCELLABLE_FROM.includes(existingOrder.status_order)) {
+        if (!CUSTOMER_CANCELLABLE_FROM.includes(existingOrder.status_order) || existingOrder.id_kurir != null) {
           return res.status(400).json({
-            error: "Pesanan tidak dapat dibatalkan karena sudah dalam proses penjemputan/pencucian.",
+            error: "Pesanan tidak dapat dibatalkan karena sudah ditangani kurir atau sedang diproses laundry.",
           });
         }
       } else if (isMerchant(role)) {
@@ -979,6 +998,7 @@ async function startServer() {
   app.patch("/api/orders/:id/payment", authenticateToken, async (req: any, res: any) => {
     try {
       const orderId = parseInt(req.params.id);
+      if (Number.isNaN(orderId)) return res.status(400).json({ error: "ID pesanan tidak valid." });
       const { userId, role } = req.user;
       const { metode_pembayaran, status_pembayaran, bukti_transfer } = req.body || {};
 
@@ -988,6 +1008,9 @@ async function startServer() {
       });
       if (!order) {
         return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+      }
+      if (["dibatalkan", "ditolak merchant"].includes(order.status_order)) {
+        return res.status(400).json({ error: "Pembayaran tidak dapat diproses untuk pesanan yang dibatalkan/ditolak." });
       }
 
       if (isCustomer(role)) {
@@ -1448,6 +1471,11 @@ async function startServer() {
 
       const order = await prisma.order.findUnique({ where: { id_order: parseInt(id) } });
       if (!order || order.id_mitra !== mitra.id) return res.status(403).json({ error: "Pesanan tidak ditemukan atau bukan milik mitra Anda." });
+      if (TERMINAL_ORDER_STATUSES.includes(order.status_order)) {
+        return res.status(400).json({
+          error: `Pesanan berstatus final (${order.status_order}) tidak dapat diubah lagi.`,
+        });
+      }
 
       await prisma.order.update({
         where: { id_order: parseInt(id) },
@@ -1582,18 +1610,47 @@ async function startServer() {
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // SYSTEM SETTINGS & AUDIT LOGS (Super Admin)
+  // SYSTEM SETTINGS (Publik vs Internal) & AUDIT LOGS (Super Admin)
   // ═══════════════════════════════════════════════════════════════════════════
 
+  // GET /api/settings — Hanya konfigurasi PUBLIK (tidak membocorkan komisi internal)
   app.get("/api/settings", async (_req, res) => {
     try {
       const rows = await (prisma as any).systemSetting.findMany();
-      const map: Record<string, { value: string; description: string | null }> = {};
+      const map: Record<string, { value: string; description: string | null; scope: "public" }> = {};
       for (const [k, def] of Object.entries(DEFAULT_SYSTEM_SETTINGS)) {
-        map[k] = { value: def.value, description: def.description };
+        if (def.scope === "public") {
+          map[k] = { value: def.value, description: def.description, scope: "public" };
+        }
       }
       for (const r of rows) {
-        map[r.key] = { value: r.value, description: r.description ?? map[r.key]?.description ?? null };
+        if (PUBLIC_SETTING_KEYS.has(r.key)) {
+          map[r.key] = {
+            value: r.value,
+            description: r.description ?? map[r.key]?.description ?? null,
+            scope: "public",
+          };
+        }
+      }
+      res.json(map);
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  // GET /api/admin/settings — Semua konfigurasi (publik + internal) khusus Super Admin
+  app.get("/api/admin/settings", authenticateToken, requireRoles("super_admin"), async (_req, res) => {
+    try {
+      const rows = await (prisma as any).systemSetting.findMany();
+      const map: Record<string, { value: string; description: string | null; scope: "public" | "internal" }> = {};
+      for (const [k, def] of Object.entries(DEFAULT_SYSTEM_SETTINGS)) {
+        map[k] = { value: def.value, description: def.description, scope: def.scope };
+      }
+      for (const r of rows) {
+        const scope = PUBLIC_SETTING_KEYS.has(r.key) ? "public" : "internal";
+        map[r.key] = {
+          value: r.value,
+          description: r.description ?? map[r.key]?.description ?? null,
+          scope,
+        };
       }
       res.json(map);
     } catch (e: any) { res.status(500).json({ error: e.message }); }
@@ -1607,6 +1664,21 @@ async function startServer() {
       }
       for (const [key, rawVal] of entries) {
         const value = typeof rawVal === "object" && rawVal !== null ? String((rawVal as any).value) : String(rawVal);
+        const num = Number(value);
+        if (key === "platform_commission_percent" || key === "courier_commission_percent") {
+          if (!Number.isFinite(num) || num < 0 || num > 100) {
+            return res.status(400).json({ error: `${key} harus berupa angka antara 0 hingga 100.` });
+          }
+        } else if (key === "delivery_fee_per_km") {
+          if (!Number.isFinite(num) || num < 0) {
+            return res.status(400).json({ error: "delivery_fee_per_km harus berupa angka >= 0." });
+          }
+        } else if (key === "min_order_kg") {
+          if (!Number.isFinite(num) || num <= 0) {
+            return res.status(400).json({ error: "min_order_kg harus berupa angka > 0." });
+          }
+        }
+
         const description =
           typeof rawVal === "object" && rawVal !== null && (rawVal as any).description
             ? String((rawVal as any).description)
