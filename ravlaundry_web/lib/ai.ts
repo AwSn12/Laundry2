@@ -180,10 +180,10 @@ export async function askGemini(message: string, history: ChatTurn[]): Promise<s
         console.error("[AI] Gemini upstream 429", JSON.stringify({ model, ...diag }));
         throw new AiError(429, "AI_RATE_LIMITED", "Layanan AI sedang sibuk. Coba lagi beberapa saat lagi.");
       }
-      if (res.status === 404) {
+      if (res.status === 404 || res.status === 503) {
         const diag = await parseUpstreamError(res);
         lastErrorDiag = { model, ...diag };
-        console.warn("[AI] Gemini model unavailable (404), trying fallback", JSON.stringify(lastErrorDiag));
+        console.warn(`[AI] Gemini model unavailable (${res.status}), trying fallback`, JSON.stringify(lastErrorDiag));
         continue;
       }
       if (!res.ok) {
