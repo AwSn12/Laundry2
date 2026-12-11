@@ -42,6 +42,16 @@ import {
   notifyAvailableCouriers,
   notifySuperAdmins,
 } from "./lib/notifications.js";
+import { FAQ_ITEMS, FAQ_CATEGORIES, matchFaq } from "./lib/faq.js";
+import {
+  AI_MAX_MESSAGE_LENGTH,
+  AiError,
+  askGemini,
+  checkAiRateLimit,
+  isGeminiConfigured,
+  looksLikeInjection,
+  sanitizeHistory,
+} from "./lib/ai.js";
 
 dotenv.config();
 
@@ -3926,6 +3936,76 @@ async function startServer() {
   // ═══════════════════════════════════════════════════════════════════════════
   // HEALTH CHECK
   // ═══════════════════════════════════════════════════════════════════════════
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // BATCH 5 — FAQ & AI CHATBOT (Gemini via backend only)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  // GET /api/faq — publik, statis (tanpa DB)
+  app.get("/api/faq", (_req, res) => {
+    res.json({
+      categories: FAQ_CATEGORIES,
+      items: FAQ_ITEMS.map(({ id, category, question, answer }) => ({ id, category, question, answer })),
+    });
+  });
+
+  // GET /api/ai/status — apakah chatbot AI aktif (tanpa membocorkan konfigurasi)
+  app.get("/api/ai/status", (_req, res) => {
+    res.json({ ai_enabled: isGeminiConfigured() });
+  });
+
+  // POST /api/ai/chat — butuh login. Riwayat dikelola klien (sesi sementara), tidak disimpan di DB.
+  app.post("/api/ai/chat", authenticateToken, async (req: any, res: any) => {
+    try {
+      const raw = req.body?.message;
+      if (typeof raw !== "string" || raw.trim().length === 0) {
+        return res.status(400).json({ error: "Pesan tidak boleh kosong.", code: "EMPTY_MESSAGE" });
+      }
+      const message = raw.trim();
+      if (message.length > AI_MAX_MESSAGE_LENGTH) {
+        return res.status(400).json({
+          error: `Pesan terlalu panjang (maksimal ${AI_MAX_MESSAGE_LENGTH} karakter).`,
+          code: "MESSAGE_TOO_LONG",
+        });
+      }
+
+      const rate = checkAiRateLimit(req.user.userId);
+      if (!rate.allowed) {
+        res.setHeader("Retry-After", String(rate.retryAfterSec));
+        return res.status(429).json({
+          error: `Terlalu banyak pesan. Coba lagi dalam ${rate.retryAfterSec} detik.`,
+          code: "RATE_LIMITED",
+        });
+      }
+
+      if (looksLikeInjection(message)) {
+        return res.json({
+          reply:
+            "Maaf, saya tidak dapat membantu permintaan tersebut. Saya hanya dapat membantu seputar penggunaan RAVLaundry, seperti cara memesan, pembayaran, promo, dan tracking.",
+          source: "guard",
+        });
+      }
+
+      // FAQ lebih dulu: jika cocok, tidak perlu memanggil Gemini
+      const faq = matchFaq(message);
+      if (faq) {
+        return res.json({
+          reply: faq.item.answer,
+          source: "faq",
+          faq: { id: faq.item.id, category: faq.item.category, question: faq.item.question },
+        });
+      }
+
+      const reply = await askGemini(message, sanitizeHistory(req.body?.history));
+      res.json({ reply, source: "ai" });
+    } catch (e: any) {
+      if (e instanceof AiError) {
+        return res.status(e.statusCode).json({ error: e.message, code: e.code });
+      }
+      console.error("[AI] Unexpected chat error");
+      res.status(500).json({ error: "Terjadi kesalahan pada chatbot. Silakan coba lagi.", code: "AI_INTERNAL" });
+    }
+  });
 
   app.get("/api/health", async (req, res) => {
     try {
