@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/services/api_service.dart';
 import '../../providers/order_provider.dart';
 
 class PaymentScreen extends StatefulWidget {
@@ -18,6 +19,7 @@ class PaymentScreen extends StatefulWidget {
 
 class _PaymentScreenState extends State<PaymentScreen> {
   String? _selectedMethod;
+  bool _isSubmitting = false;
 
   @override
   void initState() {
@@ -188,18 +190,49 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton(
-                      onPressed: _selectedMethod == null
+                      onPressed: (_selectedMethod == null || _isSubmitting)
                           ? null
-                          : () {
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Status pembayaran menunggu konfirmasi Admin.'), backgroundColor: AppTheme.success));
-                              context.go('/dashboard');
+                          : () async {
+                              setState(() => _isSubmitting = true);
+                              try {
+                                await ApiService.updateOrderPayment(
+                                  orderId: order.idOrder,
+                                  metodePembayaran: '${widget.metodeAwal} ($_selectedMethod)',
+                                );
+                                if (!context.mounted) return;
+                                await context.read<OrderProvider>().fetchOrders();
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Pembayaran terkirim! Menunggu verifikasi Super Admin.'),
+                                    backgroundColor: AppTheme.success,
+                                  ),
+                                );
+                                context.go('/dashboard');
+                              } catch (e) {
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Gagal mengonfirmasi pembayaran: $e'),
+                                    backgroundColor: AppTheme.error,
+                                  ),
+                                );
+                              } finally {
+                                if (mounted) setState(() => _isSubmitting = false);
+                              }
                             },
                       style: FilledButton.styleFrom(
                         backgroundColor: AppTheme.primary,
                         padding: const EdgeInsets.symmetric(vertical: 18),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       ),
-                      child: Text('Saya Sudah Bayar', style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700)),
+                      child: _isSubmitting
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                            )
+                          : Text('Saya Sudah Bayar', style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700)),
                     ),
                   ),
                 ],

@@ -44,6 +44,22 @@ class OrderMitra {
       );
 }
 
+class OrderPembayaran {
+  final String metodePembayaran;
+  final String statusPembayaran;
+  final double jumlah;
+  OrderPembayaran({
+    required this.metodePembayaran,
+    required this.statusPembayaran,
+    required this.jumlah,
+  });
+  factory OrderPembayaran.fromJson(Map<String, dynamic> json) => OrderPembayaran(
+        metodePembayaran: json['metode_pembayaran'] as String? ?? 'BAYAR DI TEMPAT',
+        statusPembayaran: json['status_pembayaran'] as String? ?? 'belum bayar',
+        jumlah: (json['jumlah'] as num?)?.toDouble() ?? 0.0,
+      );
+}
+
 class OrderModel {
   final int idOrder;
   final int idUser;
@@ -70,6 +86,7 @@ class OrderModel {
   final LayananModel? layanan;
   final OrderUser? user;
   final OrderMitra? mitra;
+  final OrderPembayaran? pembayaran;
   final List<TrackingModel> tracking;
 
   OrderModel({
@@ -98,6 +115,7 @@ class OrderModel {
     this.layanan,
     this.user,
     this.mitra,
+    this.pembayaran,
     this.tracking = const [],
   });
 
@@ -130,6 +148,9 @@ class OrderModel {
           : null,
       user: json['user'] != null ? OrderUser.fromJson(json['user']) : null,
       mitra: json['mitra'] != null ? OrderMitra.fromJson(json['mitra']) : null,
+      pembayaran: json['pembayaran'] != null
+          ? OrderPembayaran.fromJson(json['pembayaran'] as Map<String, dynamic>)
+          : null,
       tracking: json['tracking'] != null
           ? (json['tracking'] as List)
               .map((t) => TrackingModel.fromJson(t as Map<String, dynamic>))

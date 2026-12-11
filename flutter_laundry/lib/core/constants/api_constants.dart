@@ -17,8 +17,10 @@ class ApiEndpoints {
   // ORDERS
   static const String orders = '/api/orders';
   static String orderStatus(int id) => '/api/orders/$id/status';
+  static String orderPayment(int id) => '/api/orders/$id/payment';
 
   // PROMO
+  static const String promos = '/api/promos';
   static String checkPromo(String kode, double subtotal, double jarak, int idLayanan) => 
     '/api/promo/check?kode=$kode&subtotal=$subtotal&jarak=$jarak&id_layanan=$idLayanan';
 

@@ -39,6 +39,7 @@ class _OrderScreenState extends State<OrderScreen> {
   bool _isCheckingPromo = false;
   double _diskonPromo = 0;
   String? _appliedPromo;
+  List<Map<String, dynamic>> _availablePromos = [];
   double _jarakKm = 0;
   double _ongkir = 0;
 
@@ -47,6 +48,18 @@ class _OrderScreenState extends State<OrderScreen> {
   @override
   void initState() {
     super.initState();
+    _loadPromos();
+  }
+
+  Future<void> _loadPromos() async {
+    try {
+      final promos = await ApiService.getPromos();
+      if (mounted) {
+        setState(() => _availablePromos = promos);
+      }
+    } catch (_) {
+      // Abaikan jika gagal memuat daftar promo
+    }
   }
 
   @override
@@ -417,6 +430,53 @@ class _OrderScreenState extends State<OrderScreen> {
                   ),
                 ],
               ),
+              if (_availablePromos.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text('PROMO AKTIF (TAP UNTUK PAKAI)', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textLight, letterSpacing: 1)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _availablePromos.map((p) {
+                    final kode = (p['kode_promo'] ?? '').toString();
+                    final tipe = (p['tipe_diskon'] ?? 'nominal').toString();
+                    final diskon = (p['diskon'] as num?)?.toDouble() ?? 0;
+                    final labelDiskon = tipe == 'persen'
+                        ? '${diskon.toStringAsFixed(0)}%'
+                        : tipe == 'ongkir'
+                            ? 'Ongkir Rp ${NumberFormat('#,###').format(diskon)}'
+                            : 'Rp ${NumberFormat('#,###').format(diskon)}';
+                    final isSelected = _appliedPromo?.toUpperCase() == kode.toUpperCase();
+                    return ActionChip(
+                      avatar: Icon(
+                        isSelected ? Icons.check_circle : Icons.local_offer,
+                        size: 16,
+                        color: isSelected ? Colors.white : AppTheme.primary,
+                      ),
+                      label: Text(
+                        '$kode • $labelDiskon',
+                        style: GoogleFonts.inter(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: isSelected ? Colors.white : AppTheme.textDark,
+                        ),
+                      ),
+                      backgroundColor: isSelected ? AppTheme.primary : Colors.white,
+                      side: BorderSide(color: isSelected ? AppTheme.primary : AppTheme.border),
+                      onPressed: () {
+                        _promoCtrl.text = kode;
+                        if (_beratCtrl.text.trim().isNotEmpty) {
+                          _checkPromo();
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Kode $kode dipilih. Isi berat cucian lalu klik Terapkan.')),
+                          );
+                        }
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
               if (_appliedPromo != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8.0, bottom: 8.0),

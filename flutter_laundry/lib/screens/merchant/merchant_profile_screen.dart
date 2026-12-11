@@ -18,6 +18,7 @@ class _MerchantProfileScreenState extends State<MerchantProfileScreen> {
   late TextEditingController _lngCtrl;
   late TextEditingController _jamCtrl;
   late TextEditingController _descCtrl;
+  late bool _statusAktif;
 
   bool _isSaving = false;
 
@@ -30,6 +31,7 @@ class _MerchantProfileScreenState extends State<MerchantProfileScreen> {
     _lngCtrl = TextEditingController(text: widget.mitra.longitude.toString());
     _jamCtrl = TextEditingController(text: widget.mitra.jamOperasional ?? '');
     _descCtrl = TextEditingController(text: widget.mitra.deskripsi ?? '');
+    _statusAktif = widget.mitra.statusAktif;
   }
 
   Future<void> _saveProfile() async {
@@ -42,6 +44,7 @@ class _MerchantProfileScreenState extends State<MerchantProfileScreen> {
         'longitude': double.tryParse(_lngCtrl.text) ?? 0,
         'jam_operasional': _jamCtrl.text,
         'deskripsi': _descCtrl.text,
+        'status_aktif': _statusAktif,
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profil berhasil diperbarui!')));
@@ -76,6 +79,34 @@ class _MerchantProfileScreenState extends State<MerchantProfileScreen> {
             TextField(controller: _jamCtrl, decoration: const InputDecoration(labelText: 'Jam Operasional (mis. 08:00 - 20:00)')),
             const SizedBox(height: 12),
             TextField(controller: _descCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'Deskripsi Singkat')),
+            const SizedBox(height: 16),
+            Container(
+              decoration: BoxDecoration(
+                color: _statusAktif ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _statusAktif ? AppTheme.success.withValues(alpha: 0.4) : AppTheme.error.withValues(alpha: 0.4),
+                ),
+              ),
+              child: SwitchListTile(
+                title: Text(
+                  _statusAktif ? 'Status Toko: BUKA' : 'Status Toko: TUTUP',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: _statusAktif ? AppTheme.success : AppTheme.error,
+                  ),
+                ),
+                subtitle: Text(
+                  _statusAktif
+                      ? 'Laundry tampil di pencarian pelanggan dan dapat menerima pesanan.'
+                      : 'Laundry sementara disembunyikan dari daftar aktif pelanggan.',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                value: _statusAktif,
+                activeThumbColor: AppTheme.success,
+                onChanged: (val) => setState(() => _statusAktif = val),
+              ),
+            ),
             const SizedBox(height: 24),
             SizedBox(
               width: double.infinity,

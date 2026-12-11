@@ -14,6 +14,29 @@ const __dirname = path.dirname(__filename);
 const prisma = new PrismaClient();
 const JWT_SECRET = process.env.JWT_SECRET || "super-secret-laundry-key";
 
+// ─── Helper: role check (kompatibel ADMIN & SUPER_ADMIN) ─────────────────────
+const isSuperAdmin = (role?: string) => role === "ADMIN" || role === "SUPER_ADMIN";
+
+const MERCHANT_ALLOWED_STATUSES = [
+  "menunggu pickup",
+  "ditolak merchant",
+  "sedang dicuci",
+  "sedang dikeringkan",
+  "sedang disetrika",
+  "siap dikirim",
+];
+
+const KURIR_ALLOWED_STATUSES = [
+  "dijemput kurir",
+  "diterima laundry",
+  "dalam pengantaran",
+  "selesai diterima",
+  "diantar",
+  "selesai",
+];
+
+const SUPER_ADMIN_ALLOWED_STATUSES = ["dibatalkan"];
+
 // ─── Helper: generate kode order ────────────────────────────────────────────
 function generateKodeOrder(): string {
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -89,6 +112,8 @@ function formatOrder(order: any) {
           metode_pembayaran: order.pembayaran.metode_pembayaran,
           status_pembayaran: order.pembayaran.status_pembayaran,
           jumlah: Number(order.pembayaran.jumlah),
+          bukti_transfer: order.pembayaran.bukti_transfer ?? null,
+          tanggal_bayar: order.pembayaran.tanggal_bayar ?? null,
         }
       : null,
   };
@@ -297,11 +322,12 @@ async function startServer() {
       const includeOpts = {
         user: true,
         layanan: true,
+        mitra: true,
         tracking: { orderBy: { waktu_update: "desc" as const } },
         pembayaran: true,
       };
 
-      if (role === "ADMIN") {
+      if (isSuperAdmin(role)) {
         const orders = await prisma.order.findMany({
           include: includeOpts,
           orderBy: { created_at: "desc" },
@@ -310,7 +336,19 @@ async function startServer() {
       }
 
       if (role === "KURIR") {
-        const kurirStatuses = ["menunggu pickup", "dijemput kurir", "sedang dicuci", "sedang disetrika", "siap dikirim", "dalam pengantaran", "selesai", "selesai diterima", "diantar"];
+        const kurirStatuses = [
+          "menunggu pickup",
+          "dijemput kurir",
+          "diterima laundry",
+          "sedang dicuci",
+          "sedang dikeringkan",
+          "sedang disetrika",
+          "siap dikirim",
+          "dalam pengantaran",
+          "selesai",
+          "selesai diterima",
+          "diantar",
+        ];
         const orders = await prisma.order.findMany({
           where: { status_order: { in: kurirStatuses } },
           include: includeOpts,
@@ -343,7 +381,6 @@ async function startServer() {
   };
 
   app.get("/api/orders", authenticateToken, getOrdersHandler);
-  app.get("/api/admin/orders", authenticateToken, getOrdersHandler);
 
   // GET /api/orders/:id
   app.get("/api/orders/:id", authenticateToken, async (req: any, res) => {
@@ -356,6 +393,7 @@ async function startServer() {
         include: {
           user: true,
           layanan: true,
+          mitra: true,
           tracking: { orderBy: { waktu_update: "desc" as const } },
           pembayaran: true,
         },
@@ -601,32 +639,64 @@ async function startServer() {
     }
   });
 
-  // PATCH /api/orders/:id/status
+  // PATCH /api/orders/:id/status (RBAC ketat per role & kepemilikan)
   const updateOrderStatusHandler = async (req: any, res: any) => {
     try {
       const { id } = req.params;
       const { status_order, keterangan } = req.body;
-      const { role } = req.user;
+      const { userId, role } = req.user;
 
-      if (role !== "ADMIN" && role !== "KURIR" && role !== "MERCHANT") {
-        return res.status(403).json({ error: "Hanya Admin, Kurir, atau Merchant yang dapat mengubah status." });
+      if (!isSuperAdmin(role) && role !== "KURIR" && role !== "MERCHANT") {
+        return res.status(403).json({ error: "Hanya Super Admin, Kurir, atau Merchant yang dapat mengubah status." });
       }
       if (!status_order) {
         return res.status(400).json({ error: "status_order wajib diisi." });
       }
 
       const orderId = parseInt(id);
+      const existingOrder = await prisma.order.findUnique({ where: { id_order: orderId } });
+      if (!existingOrder) {
+        return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+      }
+
+      const updateData: any = { status_order };
+
+      if (role === "MERCHANT") {
+        const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: userId } });
+        if (!mitra || existingOrder.id_mitra !== mitra.id) {
+          return res.status(403).json({ error: "Akses ditolak. Pesanan ini bukan milik mitra laundry Anda." });
+        }
+        if (!MERCHANT_ALLOWED_STATUSES.includes(status_order)) {
+          return res.status(403).json({
+            error: "Merchant hanya dapat mengonfirmasi pesanan dan memperbarui tahap proses laundry.",
+          });
+        }
+      } else if (role === "KURIR") {
+        if (!KURIR_ALLOWED_STATUSES.includes(status_order)) {
+          return res.status(403).json({
+            error: "Kurir hanya dapat memperbarui status penjemputan dan pengantaran.",
+          });
+        }
+        // Simpan id_kurir agar tercatat siapa kurir yang menangani pesanan
+        updateData.id_kurir = userId;
+      } else if (isSuperAdmin(role)) {
+        if (!SUPER_ADMIN_ALLOWED_STATUSES.includes(status_order)) {
+          return res.status(403).json({
+            error: "Super Admin hanya dapat melakukan intervensi pembatalan pesanan (dibatalkan), bukan proses operasional harian merchant.",
+          });
+        }
+      }
 
       await prisma.order.update({
         where: { id_order: orderId },
-        data: { status_order },
+        data: updateData,
       });
 
       await prisma.tracking.create({
         data: {
           id_order: orderId,
           status_tracking: status_order,
-          keterangan: keterangan || null,
+          keterangan: keterangan || `Status pesanan diperbarui menjadi: ${status_order}`,
         },
       });
 
@@ -635,6 +705,7 @@ async function startServer() {
         include: {
           user: true,
           layanan: true,
+          mitra: true,
           tracking: { orderBy: { waktu_update: "desc" } },
           pembayaran: true,
         },
@@ -650,61 +721,112 @@ async function startServer() {
   app.put("/api/orders/:id/status", authenticateToken, updateOrderStatusHandler);
   app.patch("/api/admin/orders/:id/status", authenticateToken, updateOrderStatusHandler);
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // ADMIN STATS ROUTES
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  // GET /api/admin/stats — Statistik lengkap untuk admin
-  app.get("/api/admin/stats", authenticateToken, async (req: any, res) => {
+  // PATCH /api/orders/:id/payment — User konfirmasi bayar & Super Admin verifikasi lunas
+  app.patch("/api/orders/:id/payment", authenticateToken, async (req: any, res: any) => {
     try {
-      if (req.user.role !== "ADMIN") {
-        return res.status(403).json({ error: "Akses ditolak. Hanya Admin." });
+      const orderId = parseInt(req.params.id);
+      const { userId, role } = req.user;
+      const { metode_pembayaran, status_pembayaran, bukti_transfer } = req.body || {};
+
+      const order = await prisma.order.findUnique({
+        where: { id_order: orderId },
+        include: { pembayaran: true },
+      });
+      if (!order) {
+        return res.status(404).json({ error: "Pesanan tidak ditemukan." });
       }
 
-      const allOrders = await prisma.order.findMany({
-        select: { status_order: true, total_bayar: true, created_at: true },
-      });
+      if (role === "USER") {
+        if (order.id_user !== userId) {
+          return res.status(403).json({ error: "Akses ditolak. Pesanan bukan milik Anda." });
+        }
+        const metodeFinal = metode_pembayaran || order.metode_pembayaran;
+        await prisma.pembayaran.upsert({
+          where: { id_order: orderId },
+          update: {
+            metode_pembayaran: metodeFinal,
+            jumlah: Number(order.total_bayar),
+            status_pembayaran: "menunggu verifikasi",
+            bukti_transfer: bukti_transfer || order.pembayaran?.bukti_transfer || null,
+            tanggal_bayar: new Date(),
+          },
+          create: {
+            id_order: orderId,
+            metode_pembayaran: metodeFinal,
+            jumlah: Number(order.total_bayar),
+            status_pembayaran: "menunggu verifikasi",
+            bukti_transfer: bukti_transfer || null,
+            tanggal_bayar: new Date(),
+          },
+        });
 
-      const totalOrders = allOrders.length;
-      const pending = allOrders.filter((o) => o.status_order === "menunggu pickup").length;
-      const completed = allOrders.filter((o) => o.status_order === "selesai diterima").length;
-      const active = totalOrders - pending - completed;
+        await prisma.tracking.create({
+          data: {
+            id_order: orderId,
+            status_tracking: "Pembayaran Dikonfirmasi Pelanggan",
+            keterangan: `Pelanggan telah mengonfirmasi pembayaran (${metodeFinal}). Menunggu verifikasi Super Admin.`,
+          },
+        });
+      } else if (isSuperAdmin(role)) {
+        const targetStatus = status_pembayaran || "lunas";
+        if (!["lunas", "belum bayar", "menunggu verifikasi"].includes(targetStatus)) {
+          return res.status(400).json({ error: "Status pembayaran tidak valid." });
+        }
+        await prisma.pembayaran.upsert({
+          where: { id_order: orderId },
+          update: {
+            jumlah: Number(order.total_bayar),
+            status_pembayaran: targetStatus,
+            tanggal_bayar: targetStatus === "lunas" ? new Date() : order.pembayaran?.tanggal_bayar || null,
+          },
+          create: {
+            id_order: orderId,
+            metode_pembayaran: order.metode_pembayaran,
+            jumlah: Number(order.total_bayar),
+            status_pembayaran: targetStatus,
+            tanggal_bayar: targetStatus === "lunas" ? new Date() : null,
+          },
+        });
 
-      const now = new Date();
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const startOfWeek = new Date(today);
-      startOfWeek.setDate(today.getDate() - today.getDay());
-      const startOfMonth = new Date(today.getFullYear(), now.getMonth(), 1);
-
-      const completedOrders = allOrders.filter((o) =>
-        ["selesai", "selesai diterima"].includes(o.status_order)
-      );
-
-      let harian = 0, mingguan = 0, bulanan = 0;
-      for (const order of completedOrders) {
-        const d = new Date(order.created_at);
-        if (d >= today) harian += Number(order.total_bayar);
-        if (d >= startOfWeek) mingguan += Number(order.total_bayar);
-        if (d >= startOfMonth) bulanan += Number(order.total_bayar);
+        if (targetStatus === "lunas") {
+          await prisma.tracking.create({
+            data: {
+              id_order: orderId,
+              status_tracking: "Pembayaran Lunas",
+              keterangan: "Pembayaran telah diverifikasi LUNAS oleh Super Admin.",
+            },
+          });
+        }
+      } else {
+        return res.status(403).json({ error: "Hanya Pelanggan atau Super Admin yang dapat memperbarui pembayaran." });
       }
 
-      res.json({
-        totalOrders,
-        pending,
-        active,
-        completed,
-        revenue: { harian, mingguan, bulanan },
+      const updatedOrder = await prisma.order.findUnique({
+        where: { id_order: orderId },
+        include: {
+          user: true,
+          layanan: true,
+          mitra: true,
+          tracking: { orderBy: { waktu_update: "desc" } },
+          pembayaran: true,
+        },
       });
+
+      res.json(formatOrder(updatedOrder));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
   });
 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // ADMIN STATS ROUTES (Unified — tanpa duplikat)
+  // ═══════════════════════════════════════════════════════════════════════════
+
   // GET /api/admin/stats/revenue (backward compat)
   app.get("/api/admin/stats/revenue", authenticateToken, async (req: any, res) => {
     try {
-      if (req.user.role !== "ADMIN") {
-        return res.status(403).json({ error: "Akses ditolak. Hanya Admin." });
+      if (!isSuperAdmin(req.user.role)) {
+        return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       }
       const orders = await prisma.order.findMany({
         where: { status_order: { in: ["selesai", "selesai diterima"] } },
@@ -894,7 +1016,16 @@ async function startServer() {
   app.put("/api/merchant/layanan/:id", authenticateToken, async (req: any, res) => {
     try {
       if (req.user.role !== "MERCHANT") return res.status(403).json({ error: "Akses ditolak." });
+      const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
+      if (!mitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
+
       const { id } = req.params;
+      const existing = await (prisma as any).layanan.findUnique({ where: { id_layanan: Number(id) } });
+      if (!existing) return res.status(404).json({ error: "Layanan tidak ditemukan." });
+      if (existing.id_mitra !== mitra.id) {
+        return res.status(403).json({ error: "Akses ditolak. Layanan ini bukan milik mitra Anda." });
+      }
+
       const { nama_layanan, deskripsi, harga_per_kg, estimasi_hari, foto_layanan } = req.body;
       const layanan = await (prisma as any).layanan.update({
         where: { id_layanan: Number(id) },
@@ -913,7 +1044,16 @@ async function startServer() {
   app.delete("/api/merchant/layanan/:id", authenticateToken, async (req: any, res) => {
     try {
       if (req.user.role !== "MERCHANT") return res.status(403).json({ error: "Akses ditolak." });
+      const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
+      if (!mitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
+
       const { id } = req.params;
+      const existing = await (prisma as any).layanan.findUnique({ where: { id_layanan: Number(id) } });
+      if (!existing) return res.status(404).json({ error: "Layanan tidak ditemukan." });
+      if (existing.id_mitra !== mitra.id) {
+        return res.status(403).json({ error: "Akses ditolak. Layanan ini bukan milik mitra Anda." });
+      }
+
       await (prisma as any).layanan.delete({ where: { id_layanan: Number(id) } });
       res.json({ message: "Layanan berhasil dihapus" });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
@@ -922,18 +1062,20 @@ async function startServer() {
   app.put("/api/merchant/profile", authenticateToken, async (req: any, res) => {
     try {
       if (req.user.role !== "MERCHANT") return res.status(403).json({ error: "Akses ditolak." });
-      const { nama_laundry, alamat, latitude, longitude, jam_operasional, deskripsi, foto_laundry } = req.body;
+      const { nama_laundry, alamat, latitude, longitude, jam_operasional, deskripsi, foto_laundry, status_aktif } = req.body;
+      const updateData: any = {};
+      if (nama_laundry !== undefined) updateData.nama_laundry = nama_laundry;
+      if (alamat !== undefined) updateData.alamat = alamat;
+      if (latitude !== undefined && !Number.isNaN(Number(latitude))) updateData.latitude = Number(latitude);
+      if (longitude !== undefined && !Number.isNaN(Number(longitude))) updateData.longitude = Number(longitude);
+      if (jam_operasional !== undefined) updateData.jam_operasional = jam_operasional;
+      if (deskripsi !== undefined) updateData.deskripsi = deskripsi;
+      if (foto_laundry !== undefined) updateData.foto_laundry = foto_laundry;
+      if (typeof status_aktif === "boolean") updateData.status_aktif = status_aktif;
+
       const updated = await (prisma as any).mitraLaundry.update({
         where: { id_user: req.user.userId },
-        data: {
-          nama_laundry,
-          alamat,
-          latitude: Number(latitude),
-          longitude: Number(longitude),
-          jam_operasional,
-          deskripsi,
-          foto_laundry,
-        }
+        data: updateData,
       });
       res.json(updated);
     } catch (e: any) { res.status(500).json({ error: e.message }); }
@@ -1032,11 +1174,16 @@ async function startServer() {
       if (req.user.role !== "MERCHANT") return res.status(403).json({ error: "Akses ditolak." });
       const { id } = req.params;
       const { status, keterangan } = req.body;
+      if (!status || !MERCHANT_ALLOWED_STATUSES.includes(status)) {
+        return res.status(403).json({
+          error: "Status tidak diizinkan untuk Merchant. Hanya konfirmasi pesanan dan tahap proses laundry yang diperbolehkan.",
+        });
+      }
       const mitra = await (prisma as any).mitraLaundry.findUnique({ where: { id_user: req.user.userId } });
       if (!mitra) return res.status(404).json({ error: "Mitra tidak ditemukan." });
 
       const order = await prisma.order.findUnique({ where: { id_order: parseInt(id) } });
-      if (!order || order.id_mitra !== mitra.id) return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+      if (!order || order.id_mitra !== mitra.id) return res.status(403).json({ error: "Pesanan tidak ditemukan atau bukan milik mitra Anda." });
 
       await prisma.order.update({
         where: { id_order: parseInt(id) },
@@ -1056,16 +1203,13 @@ async function startServer() {
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // ADMIN ROUTES
+  // SUPER ADMIN ROUTES
   // ═══════════════════════════════════════════════════════════════════════════
 
   app.get("/api/admin/live-map", authenticateToken, async (req: any, res) => {
     try {
-      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
-      const kurirs = await (prisma as any).kurirLokasi.findMany({
-        include: { id_order: false } // Assuming we just want location. Wait, need user details.
-      });
-      // Manual join user for kurir since kurirLokasi uses id_kurir which is user.id_user
+      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
+      const kurirs = await (prisma as any).kurirLokasi.findMany();
       const kurirData = await Promise.all(kurirs.map(async (k: any) => {
         const u = await prisma.user.findUnique({ where: { id_user: k.id_kurir } });
         return { ...k, nama: u?.nama, status_aktif: (u as any)?.status_aktif };
@@ -1080,7 +1224,7 @@ async function startServer() {
 
   app.get("/api/admin/users", authenticateToken, async (req: any, res) => {
     try {
-      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const users = await prisma.user.findMany({ where: { role: "USER" } });
       res.json(users);
     } catch (e: any) { res.status(500).json({ error: e.message }); }
@@ -1088,7 +1232,7 @@ async function startServer() {
 
   app.patch("/api/admin/users/:id/status", authenticateToken, async (req: any, res) => {
     try {
-      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const { id } = req.params;
       const { status_aktif } = req.body;
       await prisma.user.update({ where: { id_user: parseInt(id) }, data: { status_aktif } as any });
@@ -1098,7 +1242,7 @@ async function startServer() {
 
   app.get("/api/admin/kurirs", authenticateToken, async (req: any, res) => {
     try {
-      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const kurirs = await prisma.user.findMany({ where: { role: "KURIR" } });
       res.json(kurirs);
     } catch (e: any) { res.status(500).json({ error: e.message }); }
@@ -1106,7 +1250,7 @@ async function startServer() {
 
   app.patch("/api/admin/kurirs/:id/status", authenticateToken, async (req: any, res) => {
     try {
-      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const { id } = req.params;
       const { status_aktif } = req.body;
       await prisma.user.update({ where: { id_user: parseInt(id) }, data: { status_aktif } as any });
@@ -1116,7 +1260,7 @@ async function startServer() {
 
   app.get("/api/admin/merchants", authenticateToken, async (req: any, res) => {
     try {
-      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const merchants = await (prisma as any).mitraLaundry.findMany({
         include: { user: { select: { email: true, no_telp: true, status_aktif: true } } }
       });
@@ -1126,7 +1270,7 @@ async function startServer() {
 
   app.patch("/api/admin/merchants/:id/status", authenticateToken, async (req: any, res) => {
     try {
-      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const { id } = req.params;
       const { status_aktif } = req.body;
       await (prisma as any).mitraLaundry.update({ where: { id: parseInt(id) }, data: { status_aktif } });
@@ -1136,7 +1280,7 @@ async function startServer() {
 
   app.patch("/api/admin/merchants/:id/verify", authenticateToken, async (req: any, res) => {
     try {
-      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const { id } = req.params;
       const { status_verifikasi } = req.body;
       await (prisma as any).mitraLaundry.update({ where: { id: parseInt(id) }, data: { status_verifikasi } });
@@ -1146,7 +1290,7 @@ async function startServer() {
 
   app.get("/api/admin/orders", authenticateToken, async (req: any, res) => {
     try {
-      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
+      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
       const orders = await prisma.order.findMany({
         include: {
           user: true,
@@ -1163,20 +1307,43 @@ async function startServer() {
 
   app.get("/api/admin/stats", authenticateToken, async (req: any, res) => {
     try {
-      if (req.user.role !== "ADMIN") return res.status(403).json({ error: "Akses ditolak." });
-      const users = await prisma.user.count({ where: { role: "USER" } });
-      const kurirs = await prisma.user.count({ where: { role: "KURIR" } });
-      const merchants = await (prisma as any).mitraLaundry.count();
-      const orders = await prisma.order.count();
-      
-      const allOrders = await prisma.order.findMany({
-        select: { total_bayar: true, created_at: true, status_order: true },
-      });
+      if (!isSuperAdmin(req.user.role)) return res.status(403).json({ error: "Akses ditolak. Hanya Super Admin." });
+      const [users, kurirs, merchants, allOrders] = await Promise.all([
+        prisma.user.count({ where: { role: "USER" } }),
+        prisma.user.count({ where: { role: "KURIR" } }),
+        (prisma as any).mitraLaundry.count(),
+        prisma.order.findMany({
+          select: { total_bayar: true, created_at: true, status_order: true },
+        }),
+      ]);
 
-      let revenue = 0;
+      const totalOrders = allOrders.length;
+      const pending = allOrders.filter((o) =>
+        ["menunggu konfirmasi merchant", "menunggu pickup"].includes(o.status_order)
+      ).length;
+      const completed = allOrders.filter((o) =>
+        ["selesai", "selesai diterima"].includes(o.status_order)
+      ).length;
+      const cancelled = allOrders.filter((o) =>
+        ["dibatalkan", "ditolak merchant"].includes(o.status_order)
+      ).length;
+      const active = Math.max(0, totalOrders - pending - completed - cancelled);
+
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const startOfWeek = new Date(today);
+      startOfWeek.setDate(today.getDate() - today.getDay());
+      const startOfMonth = new Date(today.getFullYear(), now.getMonth(), 1);
+
+      let harian = 0, mingguan = 0, bulanan = 0, platformRevenue = 0;
       for (const order of allOrders) {
         if (order.status_order === "selesai" || order.status_order === "selesai diterima") {
-          revenue += Number(order.total_bayar);
+          const amount = Number(order.total_bayar);
+          platformRevenue += amount;
+          const d = new Date(order.created_at);
+          if (d >= today) harian += amount;
+          if (d >= startOfWeek) mingguan += amount;
+          if (d >= startOfMonth) bulanan += amount;
         }
       }
 
@@ -1184,8 +1351,19 @@ async function startServer() {
         totalUsers: users,
         totalKurirs: kurirs,
         totalMerchants: merchants,
-        totalOrders: orders,
-        platformRevenue: revenue,
+        users,
+        kurirs,
+        merchants,
+        totalOrders,
+        pending,
+        active,
+        completed,
+        cancelled,
+        platformRevenue,
+        harian,
+        mingguan,
+        bulanan,
+        revenue: { harian, mingguan, bulanan },
       });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });

@@ -42,7 +42,7 @@ class _MerchantOrderScreenState extends State<MerchantOrderScreen> {
 
   Future<void> _updateStatus(int id, String status, {String? keterangan}) async {
     try {
-      await ApiService.updateMerchantOrderStatus(id, status);
+      await ApiService.updateMerchantOrderStatus(id, status, keterangan: keterangan);
       _fetchOrders();
     } catch (e) {
       if (mounted) {
@@ -77,7 +77,7 @@ class _MerchantOrderScreenState extends State<MerchantOrderScreen> {
             : TabBarView(
                 children: [
                   _buildList(_orders.where((o) => o.statusOrder == 'menunggu konfirmasi merchant').toList(), true),
-                  _buildList(_orders.where((o) => ['menunggu pickup', 'diterima laundry', 'sedang dicuci', 'sedang dikeringkan', 'sedang disetrika', 'siap dikirim', 'dalam pengantaran'].contains(o.statusOrder)).toList(), false),
+                  _buildList(_orders.where((o) => ['menunggu pickup', 'dijemput kurir', 'diterima laundry', 'sedang dicuci', 'sedang dikeringkan', 'sedang disetrika', 'siap dikirim', 'dalam pengantaran'].contains(o.statusOrder)).toList(), false),
                   _buildList(_orders.where((o) => ['selesai', 'selesai diterima'].contains(o.statusOrder)).toList(), false),
                   _buildList(_orders.where((o) => ['ditolak merchant', 'dibatalkan'].contains(o.statusOrder)).toList(), false),
                 ],

@@ -130,7 +130,32 @@ class ApiService {
     return OrderModel.fromJson(response.data as Map<String, dynamic>);
   }
 
+  static Future<OrderModel> updateOrderPayment({
+    required int orderId,
+    String? metodePembayaran,
+    String? statusPembayaran,
+    String? buktiTransfer,
+  }) async {
+    final opts = await _authOptions();
+    final response = await _dio.patch(
+      ApiEndpoints.orderPayment(orderId),
+      options: opts,
+      data: {
+        'metode_pembayaran': ?metodePembayaran,
+        'status_pembayaran': ?statusPembayaran,
+        'bukti_transfer': ?buktiTransfer,
+      },
+    );
+    return OrderModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
   // ─── PROMO ───────────────────────────────────────────────────────────────
+  static Future<List<Map<String, dynamic>>> getPromos() async {
+    final response = await _dio.get(ApiEndpoints.promos);
+    final list = response.data as List;
+    return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
   static Future<Map<String, dynamic>> checkPromo(String kode, double subtotal, double jarak, int idLayanan) async {
     final opts = await _authOptions();
     final response = await _dio.get(ApiEndpoints.checkPromo(kode, subtotal, jarak, idLayanan), options: opts);
