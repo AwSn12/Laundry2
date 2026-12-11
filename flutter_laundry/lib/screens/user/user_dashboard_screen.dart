@@ -190,6 +190,12 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                   ],
                 ),
                 actions: [
+                  IconButton(
+                    tooltip: 'Bantuan & Chatbot',
+                    icon: const Icon(Icons.support_agent_outlined),
+                    onPressed: () => context.push('/chat'),
+                    color: AppTheme.textMid,
+                  ),
                   Stack(
                     clipBehavior: Clip.none,
                     children: [

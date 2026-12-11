@@ -75,4 +75,8 @@ class ApiEndpoints {
   static String notificationRead(int id) => '/api/notifications/$id/read';
   static const String notificationsReadAll = '/api/notifications/read-all';
   static String orderReview(int id) => '/api/orders/$id/review';
+
+  // BATCH 5: FAQ & AI CHATBOT (Gemini hanya via backend)
+  static const String faq = '/api/faq';
+  static const String aiChat = '/api/ai/chat';
 }

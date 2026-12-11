@@ -19,6 +19,8 @@ import 'screens/user/payment_screen.dart';
 import 'screens/user/tracking_screen.dart';
 import 'screens/user/laundry_terdekat_screen.dart';
 import 'screens/user/detail_laundry_screen.dart';
+import 'screens/user/chat_screen.dart';
+import 'screens/user/faq_screen.dart';
 import 'screens/admin/admin_dashboard_screen.dart';
 import 'screens/admin/admin_live_map_screen.dart';
 import 'screens/admin/admin_manage_users_screen.dart';
@@ -83,6 +85,7 @@ class _LaundryAppState extends State<LaundryApp> {
           '/merchant',
           '/laundry-terdekat',
           '/tracking',
+          '/chat',
         ];
         if (!isLoggedIn && protectedRoutes.any((r) => loc.startsWith(r))) {
           return '/login';
@@ -94,6 +97,8 @@ class _LaundryAppState extends State<LaundryApp> {
         GoRoute(path: '/', builder: (ctx, state) => const LandingScreen()),
         GoRoute(path: '/login', builder: (ctx, state) => const LoginScreen()),
         GoRoute(path: '/register', builder: (ctx, state) => const RegisterScreen()),
+        GoRoute(path: '/faq', builder: (ctx, state) => const FaqScreen()),
+        GoRoute(path: '/chat', builder: (ctx, state) => const ChatScreen()),
         GoRoute(path: '/dashboard', builder: (ctx, state) => const UserDashboardScreen()),
         GoRoute(
           path: '/order', 

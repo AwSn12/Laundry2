@@ -499,4 +499,34 @@ class ApiService {
       'komentar': komentar,
     });
   }
+
+  // BATCH 5: FAQ & AI CHATBOT
+  static Future<Map<String, dynamic>> getFaq() async {
+    final response = await _dio.get(ApiEndpoints.faq);
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  /// Mengembalikan {reply, source}. Melempar [DioException]; gunakan [errorMessage] untuk pesan ramah.
+  static Future<Map<String, dynamic>> aiChat(String message, List<Map<String, String>> history) async {
+    final opts = await _authOptions();
+    final response = await _dio.post(
+      ApiEndpoints.aiChat,
+      options: opts,
+      data: {'message': message, 'history': history},
+    );
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  static String errorMessage(Object e) {
+    if (e is DioException) {
+      final data = e.response?.data;
+      if (data is Map && data['error'] is String) return data['error'] as String;
+      if (e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.connectionError) {
+        return 'Tidak dapat terhubung ke server. Periksa koneksi Anda.';
+      }
+    }
+    return 'Terjadi kesalahan. Silakan coba lagi.';
+  }
 }
