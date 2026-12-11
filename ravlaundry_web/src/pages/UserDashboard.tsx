@@ -109,9 +109,36 @@ export default function UserDashboard() {
     navigate(`/order?promo=${encodeURIComponent(kode)}`);
   };
 
-  const activeOrders = orders.filter((o) => o.status_order !== "selesai diterima");
-  const historyOrders = orders.filter((o) => o.status_order === "selesai diterima");
-  const totalSpent = historyOrders.reduce((acc, o) => acc + Number(o.total_bayar), 0);
+  const terminalStatuses = ["selesai diterima", "dibatalkan", "ditolak merchant"];
+  const activeOrders = orders.filter((o) => !terminalStatuses.includes(o.status_order));
+  const historyOrders = orders.filter((o) => terminalStatuses.includes(o.status_order));
+  const totalSpent = historyOrders
+    .filter((o) => o.status_order === "selesai diterima")
+    .reduce((acc, o) => acc + Number(o.total_bayar), 0);
+
+  const handleCancelOrder = async (order: any) => {
+    if (!window.confirm(`Batalkan pesanan #${order.kode_order}?`)) return;
+    try {
+      await api.patch(`/orders/${order.id_order}/status`, {
+        status_order: "dibatalkan",
+        keterangan: "Pesanan dibatalkan oleh pelanggan sebelum penjemputan.",
+      });
+      toast.success(`Pesanan #${order.kode_order} berhasil dibatalkan.`);
+      fetchOrders();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Gagal membatalkan pesanan");
+    }
+  };
+
+  const handleReorder = async (order: any) => {
+    try {
+      const res = await api.post(`/orders/${order.id_order}/reorder`);
+      toast.success(`Pesanan ulang #${res.data?.kode_order} berhasil dibuat!`);
+      fetchOrders();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Gagal membuat pesanan ulang");
+    }
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
@@ -252,11 +279,23 @@ export default function UserDashboard() {
                         <p className="text-sm font-bold text-slate-400 capitalize">Total Bayar</p>
                         <p className="text-xl font-black text-blue-600">{formatRp(order.total_bayar)}</p>
                       </div>
-                      <Link to={`/tracking/${order.kode_order}`}>
-                        <Button variant="ghost" size="sm" className="text-blue-600 font-bold hover:bg-blue-50 group-hover:px-4 transition-all">
-                          Track <ChevronRight className="ml-1 w-4 h-4" />
-                        </Button>
-                      </Link>
+                      <div className="flex items-center gap-2">
+                        {["menunggu konfirmasi merchant", "menunggu pickup"].includes(order.status_order) && order.id_kurir == null && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleCancelOrder(order)}
+                            className="border-rose-200 text-rose-600 hover:bg-rose-50 font-bold text-xs"
+                          >
+                            Batalkan
+                          </Button>
+                        )}
+                        <Link to={`/tracking/${order.kode_order}`}>
+                          <Button variant="ghost" size="sm" className="text-blue-600 font-bold hover:bg-blue-50 group-hover:px-4 transition-all">
+                            Track <ChevronRight className="ml-1 w-4 h-4" />
+                          </Button>
+                        </Link>
+                      </div>
                     </div>
                   </div>
                 </motion.div>
@@ -385,9 +424,21 @@ export default function UserDashboard() {
                       </p>
                     </div>
                   </div>
-                  <div className="text-right">
-                    <p className="font-black text-slate-900">{formatRp(order.total_bayar)}</p>
-                    <Badge className="bg-emerald-100 text-emerald-700 border-none font-bold text-[10px]">Selesai</Badge>
+                  <div className="text-right flex items-center gap-3">
+                    <div>
+                      <p className="font-black text-slate-900">{formatRp(order.total_bayar)}</p>
+                      <Badge className="bg-slate-100 text-slate-700 border-none font-bold text-[10px] uppercase">
+                        {order.status_order}
+                      </Badge>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleReorder(order)}
+                      className="border-blue-200 text-blue-600 hover:bg-blue-50 font-bold text-xs rounded-xl"
+                    >
+                      Pesan Ulang
+                    </Button>
                   </div>
                 </motion.div>
               ))}

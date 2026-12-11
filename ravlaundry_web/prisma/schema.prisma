@@ -16,9 +16,10 @@ model User {
   username     String    @unique
   password     String
   foto_profil  String?
-  role         String    @default("USER")
-  status_aktif Boolean   @default(true)
-  created_at   DateTime  @default(now())
+  role           String    @default("USER")
+  status_aktif   Boolean   @default(true)
+  courier_online Boolean   @default(true)
+  created_at     DateTime  @default(now())
   orders       Order[]
   notifikasi   Notifikasi[]
   ulasan       Ulasan[]
@@ -51,6 +52,9 @@ model Order {
   id_kurir           Int?
   kode_order         String     @unique
   berat_kg           Float      @default(0)
+  jenis_pakaian      String?
+  jumlah_item        Int?
+  tingkat_kekotoran  String?
   subtotal           Float      @default(0)
   ongkir             Float      @default(0)
   kode_promo         String?
@@ -67,6 +71,8 @@ model Order {
   catatan            String?
   metode_pembayaran  String     @default("BAYAR DI TEMPAT")
   status_order       String     @default("menunggu konfirmasi merchant")
+  foto_bukti_pickup  String?
+  foto_bukti_delivery String?
   created_at         DateTime   @default(now())
 
   user               User       @relation(fields: [id_user], references: [id_user])
@@ -219,4 +225,28 @@ model AuditLog {
   created_at DateTime @default(now())
 
   @@map("audit_logs")
+}
+
+model OrderProof {
+  id          String   @id @default(cuid())
+  id_order    Int
+  id_kurir    Int
+  tipe        String
+  mime_type   String
+  data_base64 String
+  size_bytes  Int
+  created_at  DateTime @default(now())
+
+  @@map("order_proofs")
+}
+
+model CourierTaskRejection {
+  id         Int      @id @default(autoincrement())
+  id_order   Int
+  id_kurir   Int
+  alasan     String?
+  created_at DateTime @default(now())
+
+  @@unique([id_order, id_kurir])
+  @@map("courier_task_rejections")
 }

@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/order_provider.dart';
 import '../../data/models/order_model.dart';
+import '../../data/services/api_service.dart';
 import '../widgets/order_detail_sheet.dart';
 
 class UserDashboardScreen extends StatefulWidget {
@@ -55,8 +56,9 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     final orders = context.watch<OrderProvider>();
     final user = auth.user;
 
-    final activeOrders = orders.orders.where((o) => o.statusOrder != 'selesai diterima').toList();
-    final historyOrders = orders.orders.where((o) => o.statusOrder == 'selesai diterima').toList();
+    final terminalStatuses = ['selesai diterima', 'dibatalkan', 'ditolak merchant'];
+    final activeOrders = orders.orders.where((o) => !terminalStatuses.contains(o.statusOrder)).toList();
+    final historyOrders = orders.orders.where((o) => terminalStatuses.contains(o.statusOrder)).toList();
 
     return Scaffold(
       backgroundColor: AppTheme.bgLight,
@@ -257,6 +259,9 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                           order: order,
                           statusBg: _statusBg(order.statusOrder),
                           statusColor: _statusColor(order.statusOrder),
+                          onCancel: (['menunggu konfirmasi merchant', 'menunggu pickup'].contains(order.statusOrder) && order.idKurir == null)
+                              ? () => _handleCancelOrder(context, order)
+                              : null,
                         )),
 
                       if (historyOrders.isNotEmpty) ...[
@@ -265,8 +270,9 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                         const SizedBox(height: 12),
                         ...historyOrders.map((order) => _OrderCard(
                           order: order,
-                          statusBg: const Color(0xFFECFDF5),
-                          statusColor: AppTheme.success,
+                          statusBg: order.statusOrder == 'selesai diterima' ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
+                          statusColor: order.statusOrder == 'selesai diterima' ? AppTheme.success : AppTheme.error,
+                          onReorder: () => _handleReorder(context, order),
                         )),
                       ],
                       const SizedBox(height: 80),
@@ -285,6 +291,58 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
         label: Text('Pesanan Baru', style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: Colors.white)),
       ),
     );
+  }
+
+  Future<void> _handleCancelOrder(BuildContext context, OrderModel order) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Batalkan Pesanan'),
+        content: Text('Yakin ingin membatalkan pesanan #${order.kodeOrder}?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Tidak')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: AppTheme.error),
+            child: const Text('Ya, Batalkan'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    final ok = await context.read<OrderProvider>().updateStatus(
+      order.idOrder,
+      'dibatalkan',
+      keterangan: 'Pesanan dibatalkan oleh pelanggan sebelum penjemputan.',
+    );
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(ok ? 'Pesanan #${order.kodeOrder} berhasil dibatalkan.' : 'Gagal membatalkan pesanan.'),
+        backgroundColor: ok ? AppTheme.success : AppTheme.error,
+      ),
+    );
+  }
+
+  Future<void> _handleReorder(BuildContext context, OrderModel order) async {
+    try {
+      final newOrder = await ApiService.reorderOrder(order.idOrder);
+      if (!context.mounted) return;
+      await context.read<OrderProvider>().fetchOrders();
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Pesanan ulang #${newOrder.kodeOrder} berhasil dibuat!'),
+          backgroundColor: AppTheme.success,
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal pesan ulang: $e'), backgroundColor: AppTheme.error),
+      );
+    }
   }
 }
 
@@ -317,8 +375,16 @@ class _StatCard extends StatelessWidget {
 class _OrderCard extends StatelessWidget {
   final OrderModel order;
   final Color statusBg, statusColor;
+  final VoidCallback? onCancel;
+  final VoidCallback? onReorder;
 
-  const _OrderCard({required this.order, required this.statusBg, required this.statusColor});
+  const _OrderCard({
+    required this.order,
+    required this.statusBg,
+    required this.statusColor,
+    this.onCancel,
+    this.onReorder,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -392,11 +458,29 @@ class _OrderCard extends StatelessWidget {
                         style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w900, color: AppTheme.primary)),
                   ],
                 ),
-                TextButton.icon(
-                  onPressed: () => context.push('/tracking/${order.kodeOrder}'),
-                  icon: const Icon(Icons.location_searching, size: 16),
-                  label: Text('Track Status', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 12)),
-                  style: TextButton.styleFrom(foregroundColor: AppTheme.primary),
+                Row(
+                  children: [
+                    if (onCancel != null)
+                      TextButton.icon(
+                        onPressed: onCancel,
+                        icon: const Icon(Icons.cancel_outlined, size: 15),
+                        label: Text('Batalkan', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 12)),
+                        style: TextButton.styleFrom(foregroundColor: AppTheme.error),
+                      ),
+                    if (onReorder != null)
+                      TextButton.icon(
+                        onPressed: onReorder,
+                        icon: const Icon(Icons.replay, size: 15),
+                        label: Text('Pesan Ulang', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 12)),
+                        style: TextButton.styleFrom(foregroundColor: AppTheme.success),
+                      ),
+                    TextButton.icon(
+                      onPressed: () => context.push('/tracking/${order.kodeOrder}'),
+                      icon: const Icon(Icons.location_searching, size: 16),
+                      label: Text('Track Status', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 12)),
+                      style: TextButton.styleFrom(foregroundColor: AppTheme.primary),
+                    ),
+                  ],
                 ),
               ],
             ),

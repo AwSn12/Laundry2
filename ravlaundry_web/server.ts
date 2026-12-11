@@ -90,6 +90,9 @@ function formatOrder(order: any) {
     id_mitra: order.id_mitra,
     kode_order: order.kode_order,
     berat_kg: Number(order.berat_kg),
+    jenis_pakaian: order.jenis_pakaian ?? null,
+    jumlah_item: order.jumlah_item ?? null,
+    tingkat_kekotoran: order.tingkat_kekotoran ?? null,
     subtotal: Number(order.subtotal),
     ongkir: Number(order.ongkir),
     total_bayar: Number(order.total_bayar),
@@ -104,6 +107,8 @@ function formatOrder(order: any) {
     catatan: order.catatan,
     metode_pembayaran: order.metode_pembayaran,
     status_order: order.status_order,
+    foto_bukti_pickup: order.foto_bukti_pickup ?? null,
+    foto_bukti_delivery: order.foto_bukti_delivery ?? null,
     created_at: order.created_at,
     user: order.user
       ? {
@@ -156,7 +161,7 @@ async function startServer() {
   const app = express();
   const PORT = process.env.PORT ? parseInt(process.env.PORT) : 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: "6mb" }));
 
   // ─── CORS ───────────────────────────────────────────────────────────────
   app.use((req, res, next) => {
@@ -575,8 +580,24 @@ async function startServer() {
           "selesai diterima",
           "diantar",
         ];
+        const rejections = await (prisma as any).courierTaskRejection.findMany({
+          where: { id_kurir: userId },
+          select: { id_order: true },
+        });
+        const rejectedIds = rejections.map((r: any) => r.id_order);
+
         const orders = await prisma.order.findMany({
-          where: { status_order: { in: kurirStatuses } },
+          where: {
+            status_order: { in: kurirStatuses },
+            OR: [
+              { id_kurir: userId },
+              {
+                id_kurir: null,
+                status_order: { in: ["menunggu pickup", "siap dikirim"] },
+                ...(rejectedIds.length > 0 ? { id_order: { notIn: rejectedIds } } : {}),
+              },
+            ],
+          },
           include: includeOpts,
           orderBy: { created_at: "desc" },
         });
@@ -735,7 +756,25 @@ async function startServer() {
   // POST /api/orders — Buat order baru
   app.post("/api/orders", authenticateToken, async (req: any, res) => {
     try {
-      const { id_layanan, berat_kg, alamat_pickup, alamat_delivery, tanggal_pickup, jam_pickup, catatan, metode_pembayaran, id_mitra, pickup_latitude, pickup_longitude, delivery_latitude, delivery_longitude, kode_promo } = req.body;
+      const {
+        id_layanan,
+        berat_kg,
+        jenis_pakaian,
+        jumlah_item,
+        tingkat_kekotoran,
+        alamat_pickup,
+        alamat_delivery,
+        tanggal_pickup,
+        jam_pickup,
+        catatan,
+        metode_pembayaran,
+        id_mitra,
+        pickup_latitude,
+        pickup_longitude,
+        delivery_latitude,
+        delivery_longitude,
+        kode_promo,
+      } = req.body;
       if (!id_layanan || !alamat_pickup || !alamat_delivery || !tanggal_pickup || !jam_pickup) {
         return res.status(400).json({ error: "Data order tidak lengkap." });
       }
@@ -743,6 +782,24 @@ async function startServer() {
       const berat = parseFloat(berat_kg) || 0;
       if (berat <= 0) {
         return res.status(400).json({ error: "Berat cucian harus lebih dari 0 Kg." });
+      }
+
+      let parsedJumlahItem: number | null = null;
+      if (jumlah_item !== undefined && jumlah_item !== null && String(jumlah_item).trim() !== "") {
+        const j = parseInt(String(jumlah_item), 10);
+        if (Number.isNaN(j) || j <= 0) {
+          return res.status(400).json({ error: "Jumlah item harus berupa angka positif." });
+        }
+        parsedJumlahItem = j;
+      }
+
+      let parsedKekotoran: string | null = null;
+      if (tingkat_kekotoran !== undefined && tingkat_kekotoran !== null && String(tingkat_kekotoran).trim() !== "") {
+        const k = String(tingkat_kekotoran).trim().toLowerCase();
+        if (!["ringan", "sedang", "berat"].includes(k)) {
+          return res.status(400).json({ error: "Tingkat kekotoran harus salah satu dari: ringan, sedang, berat." });
+        }
+        parsedKekotoran = k;
       }
 
       const layanan = await (prisma as any).layanan.findUnique({ where: { id_layanan: Number(id_layanan) } });
@@ -829,6 +886,9 @@ async function startServer() {
           id_layanan: Number(id_layanan),
           kode_order,
           berat_kg: berat,
+          jenis_pakaian: jenis_pakaian ? String(jenis_pakaian).trim() : null,
+          jumlah_item: parsedJumlahItem,
+          tingkat_kekotoran: parsedKekotoran,
           subtotal,
           ongkir,
           kode_promo: diskon > 0 ? String(kode_promo).toUpperCase() : null,
@@ -938,7 +998,11 @@ async function startServer() {
             error: "Kurir hanya dapat memperbarui status penjemputan dan pengantaran.",
           });
         }
-        // Simpan id_kurir agar tercatat siapa kurir yang menangani pesanan
+        if (existingOrder.id_kurir != null && existingOrder.id_kurir !== userId) {
+          return res.status(403).json({
+            error: "Pesanan ini sudah diklaim oleh kurir lain.",
+          });
+        }
         updateData.id_kurir = userId;
       } else if (isSuperAdmin(role)) {
         if (!SUPER_ADMIN_ALLOWED_STATUSES.includes(status_order)) {
@@ -950,18 +1014,39 @@ async function startServer() {
         return res.status(403).json({ error: "Peran tidak dikenali." });
       }
 
-      await prisma.order.update({
-        where: { id_order: orderId },
-        data: updateData,
-      });
+      if (isCourier(role) && existingOrder.id_kurir == null) {
+        const claimed = await prisma.$transaction(async (tx) => {
+          const resUpd = await tx.order.updateMany({
+            where: { id_order: orderId, id_kurir: null },
+            data: updateData,
+          });
+          if (resUpd.count === 0) return false;
+          await tx.tracking.create({
+            data: {
+              id_order: orderId,
+              status_tracking: status_order,
+              keterangan: keterangan || `Status pesanan diperbarui menjadi: ${status_order}`,
+            },
+          });
+          return true;
+        });
+        if (!claimed) {
+          return res.status(409).json({ error: "Pesanan baru saja diklaim oleh kurir lain." });
+        }
+      } else {
+        await prisma.order.update({
+          where: { id_order: orderId },
+          data: updateData,
+        });
 
-      await prisma.tracking.create({
-        data: {
-          id_order: orderId,
-          status_tracking: status_order,
-          keterangan: keterangan || `Status pesanan diperbarui menjadi: ${status_order}`,
-        },
-      });
+        await prisma.tracking.create({
+          data: {
+            id_order: orderId,
+            status_tracking: status_order,
+            keterangan: keterangan || `Status pesanan diperbarui menjadi: ${status_order}`,
+          },
+        });
+      }
 
       await logAudit(prisma, {
         userId,
@@ -993,6 +1078,219 @@ async function startServer() {
   app.patch("/api/orders/:id/status", authenticateToken, updateOrderStatusHandler);
   app.put("/api/orders/:id/status", authenticateToken, updateOrderStatusHandler);
   app.patch("/api/admin/orders/:id/status", authenticateToken, updateOrderStatusHandler);
+
+  // POST /api/orders/:id/reorder — Customer pesan ulang berdasarkan pesanan sebelumnya
+  app.post("/api/orders/:id/reorder", authenticateToken, requireRoles("customer"), async (req: any, res: any) => {
+    try {
+      const origOrderId = parseInt(req.params.id);
+      if (Number.isNaN(origOrderId)) return res.status(400).json({ error: "ID pesanan tidak valid." });
+
+      const orig = await prisma.order.findUnique({
+        where: { id_order: origOrderId },
+        include: { layanan: true, mitra: true },
+      });
+      if (!orig) return res.status(404).json({ error: "Pesanan asal tidak ditemukan." });
+      if (orig.id_user !== req.user.userId) {
+        return res.status(403).json({ error: "Akses ditolak. Anda hanya dapat memesan ulang pesanan milik sendiri." });
+      }
+      if (!orig.layanan) return res.status(400).json({ error: "Layanan pada pesanan asal sudah tidak tersedia." });
+
+      const feePerKm = await getDeliveryFeePerKm();
+      let ongkir = 0;
+      if (orig.mitra && orig.pickup_latitude && orig.pickup_longitude && orig.mitra.latitude && orig.mitra.longitude) {
+        const jarakKm = getDistanceFromLatLonInKm(
+          Number(orig.pickup_latitude),
+          Number(orig.pickup_longitude),
+          Number(orig.mitra.latitude),
+          Number(orig.mitra.longitude)
+        );
+        ongkir = jarakKm * feePerKm;
+      }
+
+      const berat = Number(orig.berat_kg) > 0 ? Number(orig.berat_kg) : 1;
+      const subtotal = berat * Number(orig.layanan.harga_per_kg);
+      const total_bayar = subtotal + ongkir;
+
+      let kode_order = generateKodeOrder();
+      for (let i = 0; i < 5; i++) {
+        const dup = await prisma.order.findUnique({ where: { kode_order } });
+        if (!dup) break;
+        kode_order = generateKodeOrder();
+      }
+
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const tanggalPickup = req.body?.tanggal_pickup ? new Date(req.body.tanggal_pickup) : tomorrow;
+      const jamPickup = req.body?.jam_pickup || orig.jam_pickup || "09:00";
+
+      const newOrder = await prisma.$transaction(async (tx) => {
+        const created = await tx.order.create({
+          data: {
+            id_user: req.user.userId,
+            id_mitra: orig.id_mitra,
+            id_layanan: orig.id_layanan,
+            kode_order,
+            berat_kg: berat,
+            jenis_pakaian: (orig as any).jenis_pakaian ?? null,
+            jumlah_item: (orig as any).jumlah_item ?? null,
+            tingkat_kekotoran: (orig as any).tingkat_kekotoran ?? null,
+            subtotal,
+            ongkir,
+            kode_promo: null,
+            diskon: 0,
+            total_bayar,
+            alamat_pickup: orig.alamat_pickup,
+            alamat_delivery: orig.alamat_delivery,
+            pickup_latitude: orig.pickup_latitude,
+            pickup_longitude: orig.pickup_longitude,
+            delivery_latitude: orig.delivery_latitude,
+            delivery_longitude: orig.delivery_longitude,
+            tanggal_pickup: tanggalPickup,
+            jam_pickup: jamPickup,
+            catatan: req.body?.catatan ?? orig.catatan ?? null,
+            metode_pembayaran: req.body?.metode_pembayaran || orig.metode_pembayaran || "BAYAR DI TEMPAT",
+            status_order: "menunggu konfirmasi merchant",
+          } as any,
+          include: { layanan: true, mitra: true, user: true, tracking: true, pembayaran: true },
+        });
+
+        await tx.pembayaran.create({
+          data: {
+            id_order: created.id_order,
+            metode_pembayaran: created.metode_pembayaran,
+            jumlah: total_bayar,
+            status_pembayaran: "belum bayar",
+          },
+        });
+
+        await tx.tracking.create({
+          data: {
+            id_order: created.id_order,
+            status_tracking: "Order Dibuat (Pesan Ulang)",
+            keterangan: `Pesanan ulang dari #${orig.kode_order}. Menunggu konfirmasi merchant.`,
+          },
+        });
+
+        return tx.order.findUnique({
+          where: { id_order: created.id_order },
+          include: {
+            layanan: true,
+            mitra: true,
+            user: true,
+            pembayaran: true,
+            tracking: { orderBy: { waktu_update: "desc" } },
+          },
+        });
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "ORDER_REORDERED",
+        entity: "order",
+        entityId: newOrder?.id_order,
+        detail: `Reorder dari #${orig.kode_order} -> #${kode_order}`,
+        ipAddress: getClientIp(req),
+      });
+
+      res.status(201).json(formatOrder(newOrder));
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // POST /api/orders/:id/proof — Upload bukti foto pickup/delivery ke penyimpanan permanen (Neon DB)
+  app.post("/api/orders/:id/proof", authenticateToken, requireRoles("courier"), async (req: any, res: any) => {
+    try {
+      const orderId = parseInt(req.params.id);
+      if (Number.isNaN(orderId)) return res.status(400).json({ error: "ID pesanan tidak valid." });
+
+      const { tipe, image_base64, mime_type } = req.body || {};
+      if (!["pickup", "delivery"].includes(String(tipe))) {
+        return res.status(400).json({ error: "tipe bukti wajib diisi ('pickup' atau 'delivery')." });
+      }
+      if (!image_base64 || typeof image_base64 !== "string") {
+        return res.status(400).json({ error: "image_base64 wajib diisi." });
+      }
+
+      let detectedMime = mime_type ? String(mime_type).toLowerCase() : "image/jpeg";
+      let cleanBase64 = image_base64.trim();
+      const dataUrlMatch = cleanBase64.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,(.+)$/i);
+      if (dataUrlMatch) {
+        detectedMime = dataUrlMatch[1].toLowerCase() === "image/jpg" ? "image/jpeg" : dataUrlMatch[1].toLowerCase();
+        cleanBase64 = dataUrlMatch[2];
+      }
+      if (!["image/jpeg", "image/png", "image/webp"].includes(detectedMime)) {
+        return res.status(400).json({ error: "Format foto harus JPEG, PNG, atau WebP." });
+      }
+
+      const buf = Buffer.from(cleanBase64, "base64");
+      if (buf.length === 0) {
+        return res.status(400).json({ error: "Data foto tidak valid atau kosong." });
+      }
+      if (buf.length > 3 * 1024 * 1024) {
+        return res.status(400).json({ error: "Ukuran foto maksimal 3 MB." });
+      }
+
+      const order = await prisma.order.findUnique({ where: { id_order: orderId } });
+      if (!order) return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+      if (order.id_kurir != null && order.id_kurir !== req.user.userId) {
+        return res.status(403).json({ error: "Akses ditolak. Pesanan ini ditangani kurir lain." });
+      }
+
+      const result = await prisma.$transaction(async (tx) => {
+        const proof = await (tx as any).orderProof.create({
+          data: {
+            id_order: orderId,
+            id_kurir: req.user.userId,
+            tipe: String(tipe),
+            mime_type: detectedMime,
+            data_base64: cleanBase64,
+            size_bytes: buf.length,
+          },
+        });
+        const proofUrl = `/api/proofs/${proof.id}`;
+        await tx.order.update({
+          where: { id_order: orderId },
+          data: {
+            ...(tipe === "pickup" ? { foto_bukti_pickup: proofUrl } : { foto_bukti_delivery: proofUrl }),
+            ...(order.id_kurir == null ? { id_kurir: req.user.userId } : {}),
+          } as any,
+        });
+        return { id: proof.id, tipe: String(tipe), url: proofUrl, size_bytes: buf.length };
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "COURIER_PROOF_UPLOADED",
+        entity: "order_proof",
+        entityId: result.id,
+        detail: `order=${orderId} tipe=${tipe} bytes=${result.size_bytes}`,
+        ipAddress: getClientIp(req),
+      });
+
+      res.status(201).json(result);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // GET /api/proofs/:id — Sajikan foto bukti permanen dari DB
+  app.get("/api/proofs/:id", async (req, res) => {
+    try {
+      const proof = await (prisma as any).orderProof.findUnique({
+        where: { id: req.params.id },
+      });
+      if (!proof) return res.status(404).json({ error: "Bukti foto tidak ditemukan." });
+      const buf = Buffer.from(proof.data_base64, "base64");
+      res.setHeader("Content-Type", proof.mime_type || "image/jpeg");
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.send(buf);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
 
   // PATCH /api/orders/:id/payment — User konfirmasi bayar & Super Admin verifikasi lunas
   app.patch("/api/orders/:id/payment", authenticateToken, async (req: any, res: any) => {
@@ -1161,8 +1459,214 @@ async function startServer() {
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // KURIR LOKASI ROUTES
+  // KURIR AVAILABILITY, CLAIM/REJECT (ATOMIC), HISTORY & LOKASI ROUTES
   // ═══════════════════════════════════════════════════════════════════════════
+
+  app.get("/api/kurir/availability", authenticateToken, requireRoles("courier"), async (req: any, res) => {
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id_user: req.user.userId },
+        select: { id_user: true, nama: true, courier_online: true } as any,
+      });
+      if (!user) return res.status(404).json({ error: "Akun kurir tidak ditemukan." });
+      res.json({ courier_online: (user as any).courier_online ?? true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.patch("/api/kurir/availability", authenticateToken, requireRoles("courier"), async (req: any, res) => {
+    try {
+      const { courier_online } = req.body || {};
+      if (typeof courier_online !== "boolean") {
+        return res.status(400).json({ error: "courier_online wajib berupa boolean (true/false)." });
+      }
+      await prisma.user.update({
+        where: { id_user: req.user.userId },
+        data: { courier_online } as any,
+      });
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "COURIER_AVAILABILITY_UPDATED",
+        entity: "user",
+        entityId: req.user.userId,
+        detail: `courier_online=${courier_online}`,
+        ipAddress: getClientIp(req),
+      });
+      res.json({ message: "Status ketersediaan kurir diperbarui.", courier_online });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // POST /api/kurir/orders/:id/claim (alias /accept) — Transaksi atomik anti race-condition
+  const claimOrderHandler = async (req: any, res: any) => {
+    try {
+      const orderId = parseInt(req.params.id);
+      if (Number.isNaN(orderId)) return res.status(400).json({ error: "ID pesanan tidak valid." });
+
+      const courier = await prisma.user.findUnique({ where: { id_user: req.user.userId } });
+      if (!courier || (courier as any).courier_online === false) {
+        return res.status(400).json({ error: "Aktifkan status ONLINE terlebih dahulu sebelum mengambil tugas." });
+      }
+
+      const outcome = await prisma.$transaction(async (tx) => {
+        const resUpd = await tx.order.updateMany({
+          where: {
+            id_order: orderId,
+            id_kurir: null,
+            status_order: { in: ["menunggu pickup", "siap dikirim"] },
+          },
+          data: { id_kurir: req.user.userId },
+        });
+
+        if (resUpd.count === 0) {
+          const cur = await tx.order.findUnique({ where: { id_order: orderId } });
+          if (!cur) return { ok: false as const, code: 404, error: "Pesanan tidak ditemukan." };
+          if (cur.id_kurir === req.user.userId) {
+            return { ok: true as const, alreadyMine: true };
+          }
+          if (cur.id_kurir != null) {
+            return { ok: false as const, code: 409, error: "Pesanan sudah diklaim oleh kurir lain." };
+          }
+          return {
+            ok: false as const,
+            code: 400,
+            error: `Pesanan berstatus '${cur.status_order}' tidak dapat diklaim saat ini.`,
+          };
+        }
+
+        await tx.tracking.create({
+          data: {
+            id_order: orderId,
+            status_tracking: "Kurir Ditugaskan",
+            keterangan: `Kurir ${courier.nama} telah mengambil tugas pesanan ini.`,
+          },
+        });
+        return { ok: true as const, alreadyMine: false };
+      });
+
+      if (!outcome.ok) {
+        return res.status(outcome.code).json({ error: outcome.error });
+      }
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "COURIER_TASK_CLAIMED",
+        entity: "order",
+        entityId: orderId,
+        detail: outcome.alreadyMine ? "already_assigned_to_self" : "claimed_atomically",
+        ipAddress: getClientIp(req),
+      });
+
+      const updated = await prisma.order.findUnique({
+        where: { id_order: orderId },
+        include: {
+          user: true,
+          layanan: true,
+          mitra: true,
+          pembayaran: true,
+          tracking: { orderBy: { waktu_update: "desc" } },
+        },
+      });
+
+      res.json(formatOrder(updated));
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  };
+
+  app.post("/api/kurir/orders/:id/claim", authenticateToken, requireRoles("courier"), claimOrderHandler);
+  app.post("/api/kurir/orders/:id/accept", authenticateToken, requireRoles("courier"), claimOrderHandler);
+
+  // POST /api/kurir/orders/:id/reject — Tolak tugas & lepas assignment jika belum dijemput
+  app.post("/api/kurir/orders/:id/reject", authenticateToken, requireRoles("courier"), async (req: any, res: any) => {
+    try {
+      const orderId = parseInt(req.params.id);
+      if (Number.isNaN(orderId)) return res.status(400).json({ error: "ID pesanan tidak valid." });
+      const alasan = req.body?.alasan ? String(req.body.alasan).trim() : null;
+
+      const order = await prisma.order.findUnique({ where: { id_order: orderId } });
+      if (!order) return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+      if (order.id_kurir != null && order.id_kurir !== req.user.userId) {
+        return res.status(403).json({ error: "Pesanan ini sedang ditangani kurir lain." });
+      }
+      if (order.id_kurir === req.user.userId && !["menunggu pickup", "siap dikirim"].includes(order.status_order)) {
+        return res.status(400).json({ error: "Tugas yang sudah dalam perjalanan tidak dapat ditolak." });
+      }
+
+      await prisma.$transaction(async (tx) => {
+        if (order.id_kurir === req.user.userId) {
+          await tx.order.update({
+            where: { id_order: orderId },
+            data: { id_kurir: null },
+          });
+          await tx.tracking.create({
+            data: {
+              id_order: orderId,
+              status_tracking: "Mencari Kurir Lain",
+              keterangan: alasan ? `Kurir menolak tugas: ${alasan}` : "Kurir melepas tugas, menunggu kurir lain.",
+            },
+          });
+        }
+
+        await (tx as any).courierTaskRejection.upsert({
+          where: { id_order_id_kurir: { id_order: orderId, id_kurir: req.user.userId } },
+          update: { alasan },
+          create: { id_order: orderId, id_kurir: req.user.userId, alasan },
+        });
+      });
+
+      await logAudit(prisma, {
+        userId: req.user.userId,
+        role: req.user.role,
+        action: "COURIER_TASK_REJECTED",
+        entity: "order",
+        entityId: orderId,
+        detail: alasan || "rejected",
+        ipAddress: getClientIp(req),
+      });
+
+      res.json({ message: "Tugas berhasil ditolak dan dikembalikan ke antrean kurir lain." });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // GET /api/kurir/history — Riwayat perjalanan kurir
+  app.get("/api/kurir/history", authenticateToken, requireRoles("courier"), async (req: any, res: any) => {
+    try {
+      const orders = await prisma.order.findMany({
+        where: { id_kurir: req.user.userId },
+        include: {
+          user: true,
+          layanan: true,
+          mitra: true,
+          pembayaran: true,
+          tracking: { orderBy: { waktu_update: "desc" } },
+        },
+        orderBy: { created_at: "desc" },
+      });
+
+      const completed = orders.filter((o) => ["selesai", "selesai diterima"].includes(o.status_order));
+      const active = orders.filter((o) => !["selesai", "selesai diterima", "dibatalkan", "ditolak merchant"].includes(o.status_order));
+      const totalOngkir = completed.reduce((acc, o) => acc + Number(o.ongkir || 0), 0);
+
+      res.json({
+        summary: {
+          totalTrips: orders.length,
+          completedTrips: completed.length,
+          activeTrips: active.length,
+          totalOngkir,
+        },
+        trips: orders.map(formatOrder),
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
 
   app.post("/api/kurir/lokasi", authenticateToken, async (req: any, res) => {
     try {

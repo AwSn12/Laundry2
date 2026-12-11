@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -17,6 +18,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/order_provider.dart';
 import '../../providers/maps_provider.dart';
 import '../../data/models/order_model.dart';
+import '../../data/services/api_service.dart';
 import '../widgets/order_detail_sheet.dart';
 
 class KurirDashboardScreen extends StatefulWidget {
@@ -27,12 +29,142 @@ class KurirDashboardScreen extends StatefulWidget {
 }
 
 class _KurirDashboardScreenState extends State<KurirDashboardScreen> {
+  bool _isOnline = true;
+  bool _isTogglingAvailability = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<OrderProvider>().fetchOrders();
+      _loadAvailability();
     });
+  }
+
+  Future<void> _loadAvailability() async {
+    try {
+      final online = await ApiService.getKurirAvailability();
+      if (mounted) setState(() => _isOnline = online);
+    } catch (_) {}
+  }
+
+  Future<void> _toggleAvailability(bool val) async {
+    setState(() => _isTogglingAvailability = true);
+    try {
+      final updated = await ApiService.setKurirAvailability(val);
+      if (mounted) {
+        setState(() => _isOnline = updated);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(updated ? 'Status Kurir: ONLINE (siap terima tugas)' : 'Status Kurir: OFFLINE'),
+            backgroundColor: updated ? AppTheme.success : AppTheme.textMid,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal ubah status: $e'), backgroundColor: AppTheme.error),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isTogglingAvailability = false);
+    }
+  }
+
+  Future<void> _claimOrder(OrderModel order) async {
+    try {
+      await ApiService.claimKurirOrder(order.idOrder);
+      if (!mounted) return;
+      await context.read<OrderProvider>().fetchOrders();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Tugas #${order.kodeOrder} berhasil diambil!'), backgroundColor: AppTheme.success),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengambil tugas: $e'), backgroundColor: AppTheme.error),
+      );
+    }
+  }
+
+  Future<void> _rejectOrder(OrderModel order) async {
+    try {
+      await ApiService.rejectKurirOrder(order.idOrder, alasan: 'Ditolak kurir dari dashboard');
+      if (!mounted) return;
+      await context.read<OrderProvider>().fetchOrders();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Tugas #${order.kodeOrder} ditolak.'), backgroundColor: AppTheme.textMid),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal menolak tugas: $e'), backgroundColor: AppTheme.error),
+      );
+    }
+  }
+
+  Future<void> _showTripHistorySheet() async {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => FutureBuilder<Map<String, dynamic>>(
+        future: ApiService.getKurirHistory(),
+        builder: (context, snap) {
+          if (snap.connectionState == ConnectionState.waiting) {
+            return const SizedBox(height: 260, child: Center(child: CircularProgressIndicator()));
+          }
+          if (snap.hasError) {
+            return SizedBox(height: 200, child: Center(child: Text('Gagal memuat riwayat: ${snap.error}')));
+          }
+          final data = snap.data ?? {};
+          final summary = (data['summary'] as Map<String, dynamic>?) ?? {};
+          final trips = (data['trips'] as List<dynamic>?) ?? [];
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.7,
+            maxChildSize: 0.9,
+            builder: (_, ctrl) => Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Riwayat Perjalanan Kurir', style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Total: ${summary['totalTrips'] ?? 0} trip • Selesai: ${summary['completedTrips'] ?? 0} • Est. Ongkir: Rp ${NumberFormat('#,###').format(summary['totalOngkir'] ?? 0)}',
+                    style: GoogleFonts.inter(fontSize: 12, color: AppTheme.textMid, fontWeight: FontWeight.w600),
+                  ),
+                  const Divider(height: 24),
+                  Expanded(
+                    child: trips.isEmpty
+                        ? const Center(child: Text('Belum ada riwayat perjalanan.'))
+                        : ListView.builder(
+                            controller: ctrl,
+                            itemCount: trips.length,
+                            itemBuilder: (_, i) {
+                              final t = trips[i] as Map<String, dynamic>;
+                              return ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.local_shipping_outlined, color: AppTheme.primary),
+                                title: Text('#${t['kode_order']} • ${(t['status_order'] ?? '').toString().toUpperCase()}', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 13)),
+                                subtitle: Text('${t['alamat_pickup'] ?? '-'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+                                trailing: Text('Rp ${NumberFormat('#,###').format(t['ongkir'] ?? 0)}', style: GoogleFonts.inter(fontWeight: FontWeight.w800, color: AppTheme.success, fontSize: 12)),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -61,6 +193,7 @@ class _KurirDashboardScreenState extends State<KurirDashboardScreen> {
           ),
         ),
         actions: [
+          IconButton(icon: const Icon(Icons.history, color: AppTheme.primary), tooltip: 'Riwayat Trip', onPressed: _showTripHistorySheet),
           IconButton(icon: const Icon(Icons.refresh, color: AppTheme.textMid), onPressed: () => context.read<OrderProvider>().fetchOrders()),
           PopupMenuButton(
             icon: CircleAvatar(
@@ -119,10 +252,23 @@ class _KurirDashboardScreenState extends State<KurirDashboardScreen> {
                               ],
                             ),
                           ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(color: AppTheme.success, borderRadius: BorderRadius.circular(20)),
-                            child: Text('ONLINE', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w800, color: Colors.white)),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _isOnline ? 'ONLINE' : 'OFFLINE',
+                                style: GoogleFonts.inter(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: _isOnline ? AppTheme.success : Colors.white54,
+                                ),
+                              ),
+                              Switch(
+                                value: _isOnline,
+                                activeThumbColor: AppTheme.success,
+                                onChanged: _isTogglingAvailability ? null : _toggleAvailability,
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -235,6 +381,8 @@ class _KurirDashboardScreenState extends State<KurirDashboardScreen> {
                   delegate: SliverChildBuilderDelegate(
                     (context, index) => _KurirOrderCard(
                       order: orders[index],
+                      onClaim: () => _claimOrder(orders[index]),
+                      onReject: () => _rejectOrder(orders[index]),
                       onUpdate: (status, ket) => context.read<OrderProvider>().updateStatus(orders[index].idOrder, status, keterangan: ket),
                     ),
                     childCount: orders.length,
@@ -252,9 +400,16 @@ class _KurirDashboardScreenState extends State<KurirDashboardScreen> {
 // ─── Order Card dengan Peta Rute Rumah Pelanggan & Wajib Foto Bukti ──────────
 class _KurirOrderCard extends StatelessWidget {
   final OrderModel order;
+  final VoidCallback onClaim;
+  final VoidCallback onReject;
   final void Function(String status, String ket) onUpdate;
 
-  const _KurirOrderCard({required this.order, required this.onUpdate});
+  const _KurirOrderCard({
+    required this.order,
+    required this.onClaim,
+    required this.onReject,
+    required this.onUpdate,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -523,9 +678,10 @@ class _KurirOrderCard extends StatelessWidget {
     }
   }
 
-  // Dialog wajib foto bukti sebelum konfirmasi jemput / selesai antar
+  // Dialog wajib foto bukti sebelum konfirmasi jemput / selesai antar (upload permanen ke backend)
   Future<void> _showPhotoProofDialog({
     required BuildContext context,
+    required String tipe,
     required String title,
     required String subtitle,
     required String confirmLabel,
@@ -535,6 +691,7 @@ class _KurirOrderCard extends StatelessWidget {
   }) async {
     final picker = ImagePicker();
     XFile? pickedImage;
+    bool isUploading = false;
 
     await showModalBottomSheet(
       context: context,
@@ -640,15 +797,43 @@ class _KurirOrderCard extends StatelessWidget {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      onPressed: pickedImage == null
+                      onPressed: (pickedImage == null || isUploading)
                           ? null
-                          : () {
-                              Navigator.of(sheetCtx).pop();
-                              onUpdate(nextStatus, '$baseKeterangan [Foto Bukti Terverifikasi]');
+                          : () async {
+                              setSheetState(() => isUploading = true);
+                              try {
+                                final bytes = await pickedImage!.readAsBytes();
+                                final b64 = base64Encode(bytes);
+                                final uploaded = await ApiService.uploadOrderProof(
+                                  orderId: order.idOrder,
+                                  tipe: tipe,
+                                  imageBase64: b64,
+                                  mimeType: 'image/jpeg',
+                                );
+                                final proofUrl = uploaded['url'] ?? '';
+                                if (!sheetCtx.mounted) return;
+                                Navigator.of(sheetCtx).pop();
+                                onUpdate(nextStatus, '$baseKeterangan [Bukti Foto: $proofUrl]');
+                              } catch (e) {
+                                setSheetState(() => isUploading = false);
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Upload foto bukti gagal: $e'),
+                                    backgroundColor: AppTheme.error,
+                                  ),
+                                );
+                              }
                             },
-                      icon: const Icon(Icons.verified, size: 18),
+                      icon: isUploading
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                          : const Icon(Icons.verified, size: 18),
                       label: Text(
-                        pickedImage == null ? 'Foto Bukti Wajib Diambil Dulu' : confirmLabel,
+                        isUploading
+                            ? 'Mengunggah Foto Bukti...'
+                            : pickedImage == null
+                                ? 'Foto Bukti Wajib Diambil Dulu'
+                                : confirmLabel,
                         style: GoogleFonts.inter(fontWeight: FontWeight.w800),
                       ),
                       style: FilledButton.styleFrom(
@@ -668,6 +853,42 @@ class _KurirOrderCard extends StatelessWidget {
   }
 
   Widget _buildActionButton(BuildContext context, OrderModel order, LatLng? customerPoint) {
+    // Jika tugas belum diklaim kurir, tampilkan tombol Ambil Tugas / Tolak terlebih dahulu
+    if (order.idKurir == null && ['menunggu pickup', 'siap dikirim'].contains(order.statusOrder)) {
+      return Row(
+        children: [
+          Expanded(
+            flex: 2,
+            child: FilledButton.icon(
+              onPressed: onClaim,
+              icon: const Icon(Icons.assignment_turned_in_outlined, size: 18),
+              label: const Text('Ambil Tugas'),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.primary,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 1,
+            child: OutlinedButton.icon(
+              onPressed: onReject,
+              icon: const Icon(Icons.close, size: 18),
+              label: const Text('Tolak'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.error,
+                side: const BorderSide(color: AppTheme.error),
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     Widget actionBtn;
     String targetAddress = '';
 
@@ -677,6 +898,7 @@ class _KurirOrderCard extends StatelessWidget {
         actionBtn = FilledButton.icon(
           onPressed: () => _showPhotoProofDialog(
             context: context,
+            tipe: 'pickup',
             title: 'Foto Bukti Jemput Pakaian',
             subtitle: 'Foto pakaian/kantong laundry pelanggan sebelum dijemput.',
             confirmLabel: 'Konfirmasi Jemput Pakaian',
@@ -710,6 +932,7 @@ class _KurirOrderCard extends StatelessWidget {
         actionBtn = FilledButton.icon(
           onPressed: () => _showPhotoProofDialog(
             context: context,
+            tipe: 'delivery',
             title: 'Foto Bukti Pengantaran',
             subtitle: 'Foto penyerahan paket laundry di rumah pelanggan.',
             confirmLabel: 'Konfirmasi Selesai Diantar',

@@ -68,6 +68,9 @@ class OrderModel {
   final int? idKurir;
   final String kodeOrder;
   final double beratKg;
+  final String? jenisPakaian;
+  final int? jumlahItem;
+  final String? tingkatKekotoran;
   final double subtotal;
   final double ongkir;
   final double totalBayar;
@@ -82,6 +85,8 @@ class OrderModel {
   final String jamPickup;
   final String? catatan;
   final String statusOrder;
+  final String? fotoBuktiPickup;
+  final String? fotoBuktiDelivery;
   final DateTime createdAt;
   final LayananModel? layanan;
   final OrderUser? user;
@@ -97,6 +102,9 @@ class OrderModel {
     this.idKurir,
     required this.kodeOrder,
     required this.beratKg,
+    this.jenisPakaian,
+    this.jumlahItem,
+    this.tingkatKekotoran,
     required this.subtotal,
     required this.ongkir,
     required this.totalBayar,
@@ -111,6 +119,8 @@ class OrderModel {
     required this.jamPickup,
     this.catatan,
     required this.statusOrder,
+    this.fotoBuktiPickup,
+    this.fotoBuktiDelivery,
     required this.createdAt,
     this.layanan,
     this.user,
@@ -128,6 +138,9 @@ class OrderModel {
       idKurir: json['id_kurir'] as int?,
       kodeOrder: json['kode_order'] as String? ?? '',
       beratKg: (json['berat_kg'] as num?)?.toDouble() ?? 0.0,
+      jenisPakaian: json['jenis_pakaian'] as String?,
+      jumlahItem: (json['jumlah_item'] as num?)?.toInt(),
+      tingkatKekotoran: json['tingkat_kekotoran'] as String?,
       subtotal: (json['subtotal'] as num?)?.toDouble() ?? 0.0,
       ongkir: (json['ongkir'] as num?)?.toDouble() ?? 0.0,
       totalBayar: (json['total_bayar'] as num).toDouble(),
@@ -142,6 +155,8 @@ class OrderModel {
       jamPickup: json['jam_pickup'] as String? ?? '',
       catatan: json['catatan'] as String?,
       statusOrder: json['status_order'] as String? ?? '',
+      fotoBuktiPickup: json['foto_bukti_pickup'] as String?,
+      fotoBuktiDelivery: json['foto_bukti_delivery'] as String?,
       createdAt: json['created_at'] != null ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now() : DateTime.now(),
       layanan: json['layanan'] != null
           ? LayananModel.fromJson(json['layanan'] as Map<String, dynamic>)

@@ -26,7 +26,11 @@ class _OrderScreenState extends State<OrderScreen> {
   final _deliveryCtrl = TextEditingController();
   final _catatanCtrl = TextEditingController();
   final _beratCtrl = TextEditingController();
+  final _jenisPakaianCtrl = TextEditingController();
+  final _jumlahItemCtrl = TextEditingController();
   final _promoCtrl = TextEditingController();
+
+  String _tingkatKekotoran = 'sedang';
 
   double? _pickupLat;
   double? _pickupLng;
@@ -68,6 +72,8 @@ class _OrderScreenState extends State<OrderScreen> {
     _deliveryCtrl.dispose();
     _catatanCtrl.dispose();
     _beratCtrl.dispose();
+    _jenisPakaianCtrl.dispose();
+    _jumlahItemCtrl.dispose();
     _promoCtrl.dispose();
     super.dispose();
   }
@@ -212,6 +218,9 @@ class _OrderScreenState extends State<OrderScreen> {
       idLayanan: widget.layanan!.idLayanan,
       idMitra: widget.mitra?.id,
       beratKg: double.parse(_beratCtrl.text),
+      jenisPakaian: _jenisPakaianCtrl.text.trim().isEmpty ? null : _jenisPakaianCtrl.text.trim(),
+      jumlahItem: int.tryParse(_jumlahItemCtrl.text.trim()),
+      tingkatKekotoran: _tingkatKekotoran,
       alamatPickup: _pickupCtrl.text.trim(),
       alamatDelivery: _deliveryCtrl.text.trim(),
       tanggalPickup: _selectedDate!.toIso8601String(),
@@ -304,6 +313,58 @@ class _OrderScreenState extends State<OrderScreen> {
                   if (berat == null || berat <= 0) return 'Berat harus berupa angka lebih dari 0';
                   return null;
                 },
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: TextFormField(
+                      controller: _jenisPakaianCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'JENIS PAKAIAN (OPSIONAL)',
+                        hintText: 'Kemeja, Celana, Kaos...',
+                        prefixIcon: Icon(Icons.checkroom_outlined, color: AppTheme.primary),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 1,
+                    child: TextFormField(
+                      controller: _jumlahItemCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'JML ITEM',
+                        hintText: '10',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text('TINGKAT KEKOTORAN', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w800, color: AppTheme.textMid, letterSpacing: 1.5)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: ['ringan', 'sedang', 'berat'].map((level) {
+                  final selected = _tingkatKekotoran == level;
+                  return ChoiceChip(
+                    label: Text(
+                      level[0].toUpperCase() + level.substring(1),
+                      style: GoogleFonts.inter(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? Colors.white : AppTheme.textDark,
+                      ),
+                    ),
+                    selected: selected,
+                    selectedColor: AppTheme.primary,
+                    backgroundColor: Colors.white,
+                    side: BorderSide(color: selected ? AppTheme.primary : AppTheme.border),
+                    onSelected: (_) => setState(() => _tingkatKekotoran = level),
+                  );
+                }).toList(),
               ),
               const SizedBox(height: 24),
 

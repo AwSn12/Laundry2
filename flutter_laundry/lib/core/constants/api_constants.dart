@@ -18,6 +18,8 @@ class ApiEndpoints {
   static const String orders = '/api/orders';
   static String orderStatus(int id) => '/api/orders/$id/status';
   static String orderPayment(int id) => '/api/orders/$id/payment';
+  static String orderReorder(int id) => '/api/orders/$id/reorder';
+  static String orderProof(int id) => '/api/orders/$id/proof';
 
   // PROMO
   static const String promos = '/api/promos';
@@ -27,10 +29,14 @@ class ApiEndpoints {
   // TRACKING
   static String tracking(String kode) => '/api/tracking/$kode';
 
-  // KURIR LOKASI (Maps)
+  // KURIR LOKASI & TUGAS (Batch 2)
   static const String kurirLokasi = '/api/kurir/lokasi';
   static String kurirLokasiById(int idKurir) => '/api/kurir/lokasi/$idKurir';
   static String kurirLokasiByOrder(int idOrder) => '/api/kurir/lokasi-by-order/$idOrder';
+  static const String kurirAvailability = '/api/kurir/availability';
+  static String kurirOrderClaim(int id) => '/api/kurir/orders/$id/claim';
+  static String kurirOrderReject(int id) => '/api/kurir/orders/$id/reject';
+  static const String kurirHistory = '/api/kurir/history';
 
   // LBS — MITRA LAUNDRY (Location Based Service)
   static const String mitraLaundry = '/api/laundry-mitra';

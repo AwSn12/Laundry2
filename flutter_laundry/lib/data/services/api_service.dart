@@ -84,6 +84,9 @@ class ApiService {
     required int idLayanan,
     int? idMitra,
     required double beratKg,
+    String? jenisPakaian,
+    int? jumlahItem,
+    String? tingkatKekotoran,
     required String alamatPickup,
     required String alamatDelivery,
     required String tanggalPickup,
@@ -101,6 +104,9 @@ class ApiService {
       'id_layanan': idLayanan,
       'id_mitra': idMitra,
       'berat_kg': beratKg,
+      'jenis_pakaian': ?jenisPakaian,
+      'jumlah_item': ?jumlahItem,
+      'tingkat_kekotoran': ?tingkatKekotoran,
       'alamat_pickup': alamatPickup,
       'alamat_delivery': alamatDelivery,
       'tanggal_pickup': tanggalPickup,
@@ -114,6 +120,68 @@ class ApiService {
       'kode_promo': kodePromo,
     });
     return OrderModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  static Future<OrderModel> reorderOrder(int orderId) async {
+    final opts = await _authOptions();
+    final response = await _dio.post(ApiEndpoints.orderReorder(orderId), options: opts);
+    return OrderModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  static Future<Map<String, dynamic>> uploadOrderProof({
+    required int orderId,
+    required String tipe,
+    required String imageBase64,
+    String mimeType = 'image/jpeg',
+  }) async {
+    final opts = await _authOptions();
+    final response = await _dio.post(
+      ApiEndpoints.orderProof(orderId),
+      options: opts,
+      data: {
+        'tipe': tipe,
+        'image_base64': imageBase64,
+        'mime_type': mimeType,
+      },
+    );
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  static Future<bool> getKurirAvailability() async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.kurirAvailability, options: opts);
+    return (response.data as Map<String, dynamic>)['courier_online'] as bool? ?? true;
+  }
+
+  static Future<bool> setKurirAvailability(bool online) async {
+    final opts = await _authOptions();
+    final response = await _dio.patch(
+      ApiEndpoints.kurirAvailability,
+      options: opts,
+      data: {'courier_online': online},
+    );
+    return (response.data as Map<String, dynamic>)['courier_online'] as bool? ?? online;
+  }
+
+  static Future<OrderModel> claimKurirOrder(int orderId) async {
+    final opts = await _authOptions();
+    final response = await _dio.post(ApiEndpoints.kurirOrderClaim(orderId), options: opts);
+    return OrderModel.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  static Future<void> rejectKurirOrder(int orderId, {String? alasan}) async {
+    final opts = await _authOptions();
+    await _dio.post(
+      ApiEndpoints.kurirOrderReject(orderId),
+      options: opts,
+      data: {'alasan': ?alasan},
+    );
+  }
+
+  static Future<Map<String, dynamic>> getKurirHistory() async {
+    final opts = await _authOptions();
+    final response = await _dio.get(ApiEndpoints.kurirHistory, options: opts);
+    return Map<String, dynamic>.from(response.data as Map);
   }
 
   static Future<OrderModel> updateOrderStatus({
