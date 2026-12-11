@@ -8,6 +8,8 @@ import UserDashboard from "./pages/UserDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
 import KurirDashboard from "./pages/KurirDashboard";
 import MerchantDashboard from "./pages/MerchantDashboard";
+import FaqPage from "./pages/FaqPage";
+import ChatWidget from "./components/ChatWidget";
 import OrderPage from "./pages/OrderPage";
 import TrackingPage from "./pages/TrackingPage";
 import LaundryTerdekat from "./pages/LaundryTerdekat";
@@ -109,6 +111,7 @@ function Navbar() {
               Layanan
             </button>
             <Link to="/laundry-terdekat" className="text-sm font-semibold text-slate-500 hover:text-blue-600 transition-colors flex items-center gap-1"><Navigation className="w-3.5 h-3.5" /> Terdekat</Link>
+            <Link to="/faq" className="text-sm font-semibold text-slate-500 hover:text-blue-600 transition-colors">FAQ</Link>
             {token ? (
               <>
                 <Link 
@@ -270,6 +273,7 @@ function Navbar() {
             <div className="px-4 pt-2 pb-6 space-y-4">
               <Link to="/" onClick={() => setIsOpen(false)} className="block text-sm font-medium text-slate-600">Home</Link>
               <Link to="/laundry-terdekat" onClick={() => setIsOpen(false)} className="block text-sm font-medium text-slate-600">Laundry Terdekat</Link>
+              <Link to="/faq" onClick={() => setIsOpen(false)} className="block text-sm font-medium text-slate-600">FAQ & Bantuan</Link>
               <Link to="/#services" onClick={() => setIsOpen(false)} className="block text-sm font-medium text-slate-600">Layanan</Link>
               {token ? (
                 <>
@@ -313,6 +317,7 @@ export default function App() {
             <Route path="/order" element={<OrderPage />} />
             <Route path="/tracking/:kode" element={<TrackingPage />} />
             <Route path="/laundry-terdekat" element={<LaundryTerdekat />} />
+            <Route path="/faq" element={<FaqPage />} />
           </Routes>
         </main>
         <footer className="bg-slate-900 text-slate-400 py-12 px-4 shadow-[0_-1px_0_0_rgba(255,255,255,0.05)]">
@@ -347,6 +352,7 @@ export default function App() {
               <ul className="space-y-2 text-sm">
                 <li><a href="https://wa.me/628123456789?text=Halo%20Admin%20RAVLaundry" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">Hubungi Admin (WhatsApp)</a></li>
                 <li><Link to="/laundry-terdekat" className="hover:text-white transition-colors">Cari Mitra Sekitar</Link></li>
+                <li><Link to="/faq" className="hover:text-white transition-colors">FAQ</Link></li>
               </ul>
             </div>
           </div>
@@ -355,6 +361,7 @@ export default function App() {
           </div>
         </footer>
         <Toaster position="top-center" richColors />
+        <ChatWidget />
       </div>
     </Router>
   );
