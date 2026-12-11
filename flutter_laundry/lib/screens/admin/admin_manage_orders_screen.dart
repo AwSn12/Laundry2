@@ -32,6 +32,80 @@ class _AdminManageOrdersScreenState extends State<AdminManageOrdersScreen> {
     }
   }
 
+  Future<void> _updateStatus(int id, String status, String ket) async {
+    try {
+      await ApiService.updateOrderStatus(orderId: id, statusOrder: status, keterangan: ket);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Status diubah ke: $status'), backgroundColor: AppTheme.success),
+        );
+      }
+      await _fetchOrders();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal update status: $e'), backgroundColor: AppTheme.error),
+        );
+      }
+    }
+  }
+
+  Widget _buildStatusButton(OrderModel o) {
+    switch (o.statusOrder) {
+      case 'menunggu konfirmasi merchant':
+        return Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: () => _updateStatus(o.idOrder, 'menunggu pickup', 'Pesanan dikonfirmasi oleh admin, menunggu penjemputan kurir.'),
+                icon: const Icon(Icons.check_circle_outline, size: 16),
+                label: const Text('Konfirmasi Pesanan'),
+                style: FilledButton.styleFrom(backgroundColor: AppTheme.success),
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              onPressed: () => _updateStatus(o.idOrder, 'ditolak merchant', 'Pesanan ditolak oleh admin.'),
+              style: OutlinedButton.styleFrom(foregroundColor: AppTheme.error, side: const BorderSide(color: AppTheme.error)),
+              child: const Text('Tolak'),
+            ),
+          ],
+        );
+      case 'menunggu pickup':
+        return _btn(o.idOrder, 'Tandai Dijemput Kurir', Icons.delivery_dining, const Color(0xFFEA580C), 'dijemput kurir', 'Kurir sedang menuju lokasi penjemputan.');
+      case 'dijemput kurir':
+        return _btn(o.idOrder, 'Diterima Laundry', Icons.store, const Color(0xFF0891B2), 'diterima laundry', 'Pakaian telah diterima di workshop.');
+      case 'diterima laundry':
+        return _btn(o.idOrder, 'Mulai Mencuci', Icons.local_laundry_service, AppTheme.primary, 'sedang dicuci', 'Pakaian sedang dicuci.');
+      case 'sedang dicuci':
+        return _btn(o.idOrder, 'Mulai Keringkan', Icons.air, const Color(0xFF4F46E5), 'sedang dikeringkan', 'Pakaian sedang dikeringkan.');
+      case 'sedang dikeringkan':
+        return _btn(o.idOrder, 'Mulai Menyetrika', Icons.iron, const Color(0xFF7C3AED), 'sedang disetrika', 'Pakaian sedang disetrika.');
+      case 'sedang disetrika':
+        return _btn(o.idOrder, 'Tandai Siap Dikirim', Icons.inventory_2, const Color(0xFF0D9488), 'siap dikirim', 'Laundry siap diantar kurir.');
+      case 'siap dikirim':
+        return _btn(o.idOrder, 'Antarkan Laundry', Icons.local_shipping, const Color(0xFF0284C7), 'dalam pengantaran', 'Kurir sedang mengantar laundry.');
+      case 'dalam pengantaran':
+      case 'diantar':
+      case 'selesai':
+        return _btn(o.idOrder, '✓ Selesai Diterima', Icons.done_all, AppTheme.success, 'selesai diterima', 'Pesanan telah diterima pelanggan.');
+      default:
+        return const SizedBox.shrink();
+    }
+  }
+
+  Widget _btn(int id, String label, IconData icon, Color color, String status, String ket) {
+    return SizedBox(
+      width: double.infinity,
+      child: FilledButton.icon(
+        onPressed: () => _updateStatus(id, status, ket),
+        icon: Icon(icon, size: 16),
+        label: Text(label),
+        style: FilledButton.styleFrom(backgroundColor: color),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -75,6 +149,8 @@ class _AdminManageOrdersScreenState extends State<AdminManageOrdersScreen> {
                         Text('Pickup: ${o.alamatPickup}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
                         Text('Delivery: ${o.alamatDelivery}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
                         const SizedBox(height: 12),
+                        _buildStatusButton(o),
+                        const SizedBox(height: 8),
                         SizedBox(
                           width: double.infinity,
                           child: OutlinedButton.icon(

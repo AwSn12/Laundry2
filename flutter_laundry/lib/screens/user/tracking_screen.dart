@@ -5,7 +5,9 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/haversine_util.dart';
 import '../../providers/order_provider.dart';
 import '../../providers/maps_provider.dart';
 import '../../data/models/order_model.dart';
@@ -137,7 +139,13 @@ class _TrackingScreenState extends State<TrackingScreen> {
                 ),
               ),
               OutlinedButton.icon(
-                onPressed: () {},
+                onPressed: () async {
+                  final msg = Uri.encodeComponent('Halo Admin RAVLaundry, saya ingin menanyakan pesanan #${order.kodeOrder}.');
+                  final url = Uri.parse('https://wa.me/628123456789?text=$msg');
+                  if (await canLaunchUrl(url)) {
+                    await launchUrl(url, mode: LaunchMode.externalApplication);
+                  }
+                },
                 icon: const Icon(Icons.phone, size: 16),
                 label: Text('Admin', style: GoogleFonts.inter(fontWeight: FontWeight.w600, fontSize: 13)),
                 style: OutlinedButton.styleFrom(
@@ -274,7 +282,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Driver LaundryKu', style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: Colors.white, fontSize: 15)),
+                        Text('Driver RAVLaundry', style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: Colors.white, fontSize: 15)),
                         Text('Kurir Aktif', style: GoogleFonts.inter(fontSize: 11, color: Colors.white38)),
                       ],
                     ),
@@ -290,7 +298,13 @@ class _TrackingScreenState extends State<TrackingScreen> {
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
-                    onPressed: () {},
+                    onPressed: () async {
+                      final msg = Uri.encodeComponent('Halo Kurir RAVLaundry, saya pelanggan untuk pesanan #${order.kodeOrder}.');
+                      final url = Uri.parse('https://wa.me/6281222333444?text=$msg');
+                      if (await canLaunchUrl(url)) {
+                        await launchUrl(url, mode: LaunchMode.externalApplication);
+                      }
+                    },
                     icon: const Icon(Icons.phone, size: 18),
                     label: Text('Hubungi Kurir', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
                     style: FilledButton.styleFrom(
@@ -362,11 +376,57 @@ class _TrackingScreenState extends State<TrackingScreen> {
     );
   }
 
-  // ─── MAP WIDGET ──────────────────────────────────────────────────────────
+  // ─── MAP WIDGET (Selalu tampil ala Gojek/Grab) ───────────────────────────
   Widget _buildMapSection(OrderModel order) {
     final mapsProvider = context.watch<MapsProvider>();
-
     final hasKurirLokasi = mapsProvider.kurirLat != null && mapsProvider.kurirLng != null;
+
+    final LatLng? userPoint = (order.pickupLatitude != null &&
+            order.pickupLongitude != null &&
+            order.pickupLatitude != 0 &&
+            order.pickupLongitude != 0)
+        ? LatLng(order.pickupLatitude!, order.pickupLongitude!)
+        : null;
+
+    final LatLng? mitraPoint = (order.mitra?.latitude != null &&
+            order.mitra?.longitude != null &&
+            order.mitra!.latitude != 0 &&
+            order.mitra!.longitude != 0)
+        ? LatLng(order.mitra!.latitude!, order.mitra!.longitude!)
+        : null;
+
+    final LatLng? kurirPoint = hasKurirLokasi
+        ? LatLng(mapsProvider.kurirLat!, mapsProvider.kurirLng!)
+        : null;
+
+    // Pusat peta: prioritaskan kurir -> rumah user -> mitra -> default Cikarang
+    final LatLng centerPoint = kurirPoint ?? userPoint ?? mitraPoint ?? const LatLng(-6.2804, 107.1623);
+
+    // Garis rute (Polyline)
+    final List<LatLng> routePoints = [];
+    if (mitraPoint != null) routePoints.add(mitraPoint);
+    if (kurirPoint != null) routePoints.add(kurirPoint);
+    if (userPoint != null) routePoints.add(userPoint);
+
+    // Hitung jarak kurir ke rumah pelanggan jika keduanya ada
+    String? distanceText;
+    if (kurirPoint != null && userPoint != null) {
+      final km = HaversineUtil.hitungJarak(
+        lat1: kurirPoint.latitude,
+        lon1: kurirPoint.longitude,
+        lat2: userPoint.latitude,
+        lon2: userPoint.longitude,
+      );
+      distanceText = '${HaversineUtil.formatJarak(km)} ke rumah Anda';
+    } else if (mitraPoint != null && userPoint != null) {
+      final km = HaversineUtil.hitungJarak(
+        lat1: mitraPoint.latitude,
+        lon1: mitraPoint.longitude,
+        lat2: userPoint.latitude,
+        lon2: userPoint.longitude,
+      );
+      distanceText = 'Jarak laundry ${HaversineUtil.formatJarak(km)}';
+    }
 
     return Container(
       decoration: BoxDecoration(
@@ -385,7 +445,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
               children: [
                 const Icon(Icons.map_outlined, color: AppTheme.primary, size: 18),
                 const SizedBox(width: 8),
-                Text('Lokasi Kurir', style: GoogleFonts.inter(fontWeight: FontWeight.w900, fontSize: 14, color: AppTheme.textDark)),
+                Text('Live Tracking Peta', style: GoogleFonts.inter(fontWeight: FontWeight.w900, fontSize: 14, color: AppTheme.textDark)),
                 const Spacer(),
                 if (hasKurirLokasi)
                   Container(
@@ -403,117 +463,153 @@ class _TrackingScreenState extends State<TrackingScreen> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(20)),
-                    child: Text('Menunggu lokasi kurir', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w700, color: const Color(0xFFEA580C))),
+                    child: Text('Menunggu GPS kurir', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w700, color: const Color(0xFFEA580C))),
                   ),
               ],
             ),
           ),
 
-          // Map atau placeholder
-          if (!hasKurirLokasi)
-            // Placeholder saat kurir belum mengirim lokasi
-            Container(
-              height: 220,
-              color: const Color(0xFFF8FAFC),
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+          // Peta SELALU tampil seperti Gojek/Grab
+          SizedBox(
+            height: 270,
+            child: Stack(
+              children: [
+                FlutterMap(
+                  mapController: _mapController,
+                  options: MapOptions(
+                    initialCenter: centerPoint,
+                    initialZoom: 14.2,
+                  ),
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFFFF7ED),
-                        shape: BoxShape.circle,
+                    TileLayer(
+                      urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      userAgentPackageName: 'com.ravlaundry.app',
+                    ),
+                    if (routePoints.length >= 2)
+                      PolylineLayer(
+                        polylines: [
+                          Polyline(
+                            points: routePoints,
+                            strokeWidth: 4.5,
+                            color: AppTheme.primary,
+                          ),
+                        ],
                       ),
-                      child: const Icon(Icons.delivery_dining, color: Color(0xFFEA580C), size: 36),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Menunggu Lokasi Kurir',
-                      style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w800, color: AppTheme.textDark),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Peta akan muncul saat kurir mulai tracking',
-                      style: GoogleFonts.inter(fontSize: 11, color: AppTheme.textMid),
+                    MarkerLayer(
+                      markers: [
+                        // Lokasi Rumah Pelanggan
+                        if (userPoint != null)
+                          Marker(
+                            point: userPoint,
+                            width: 84,
+                            height: 62,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.red.shade600,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text('Rumah', style: GoogleFonts.inter(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800)),
+                                ),
+                                const Icon(Icons.home_rounded, color: Colors.red, size: 32),
+                              ],
+                            ),
+                          ),
+                        // Lokasi Mitra Laundry
+                        if (mitraPoint != null)
+                          Marker(
+                            point: mitraPoint,
+                            width: 84,
+                            height: 62,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.success,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text('Laundry', style: GoogleFonts.inter(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800)),
+                                ),
+                                const Icon(Icons.store_rounded, color: AppTheme.success, size: 32),
+                              ],
+                            ),
+                          ),
+                        // Marker Kurir Live
+                        if (kurirPoint != null)
+                          Marker(
+                            point: kurirPoint,
+                            width: 64,
+                            height: 64,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: AppTheme.primary,
+                                    border: Border.all(color: Colors.white, width: 2.5),
+                                    boxShadow: [BoxShadow(color: AppTheme.primary.withValues(alpha: 0.45), blurRadius: 10, spreadRadius: 2)],
+                                  ),
+                                  padding: const EdgeInsets.all(8),
+                                  child: const Icon(Icons.delivery_dining, color: Colors.white, size: 24),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                 ),
-              ),
-            )
-          else
-            // Peta dengan marker kurir
-            SizedBox(
-              height: 220,
-              child: FlutterMap(
-                mapController: _mapController,
-                options: MapOptions(
-                  initialCenter: LatLng(mapsProvider.kurirLat!, mapsProvider.kurirLng!),
-                  initialZoom: 15,
-                ),
-                children: [
-                  TileLayer(
-                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                    userAgentPackageName: 'com.ravlaundry.app',
-                  ),
-                  MarkerLayer(
-                    markers: [
-                      // Lokasi Penjemputan (Rumah User)
-                      if (order.pickupLatitude != null && order.pickupLongitude != null)
-                        Marker(
-                          point: LatLng(order.pickupLatitude!, order.pickupLongitude!),
-                          width: 40,
-                          height: 40,
-                          child: const Icon(Icons.home, color: AppTheme.primary, size: 36),
-                        ),
-                      // Lokasi Mitra (Laundry)
-                      if (order.mitra?.latitude != null && order.mitra?.longitude != null)
-                        Marker(
-                          point: LatLng(order.mitra!.latitude!, order.mitra!.longitude!),
-                          width: 40,
-                          height: 40,
-                          child: const Icon(Icons.store, color: AppTheme.success, size: 36),
-                        ),
-                      // Marker kurir (biru)
-                      Marker(
-                        point: LatLng(mapsProvider.kurirLat!, mapsProvider.kurirLng!),
-                        width: 56,
-                        height: 56,
-                        child: Tooltip(
-                          message: 'Posisi Kurir',
-                          child: Container(
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: AppTheme.primary,
-                              boxShadow: [BoxShadow(color: AppTheme.primary.withValues(alpha: 0.4), blurRadius: 10, spreadRadius: 2)],
-                            ),
-                            padding: const EdgeInsets.all(8),
-                            child: const Icon(Icons.delivery_dining, color: Colors.white, size: 28),
-                          ),
-                        ),
+                // Floating distance pill
+                if (distanceText != null)
+                  Positioned(
+                    top: 10,
+                    left: 10,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F172A).withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(20),
                       ),
-                    ],
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.near_me, color: Colors.white, size: 12),
+                          const SizedBox(width: 4),
+                          Text(distanceText, style: GoogleFonts.inter(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    ),
                   ),
-                ],
-              ),
+              ],
             ),
+          ),
 
-          // Info row bawah
+          // Legend row bawah
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             color: Colors.white,
             child: Row(
               children: [
-                _mapLegend(Icons.delivery_dining, AppTheme.primary, 'Posisi Kurir'),
+                _mapLegend(Icons.delivery_dining, AppTheme.primary, 'Kurir'),
+                const SizedBox(width: 12),
+                _mapLegend(Icons.home_rounded, Colors.red, 'Rumah'),
+                const SizedBox(width: 12),
+                _mapLegend(Icons.store_rounded, AppTheme.success, 'Laundry'),
                 const Spacer(),
                 if (hasKurirLokasi && mapsProvider.kurirLokasi != null)
                   Text(
-                    'Update: ${DateFormat('HH:mm').format(mapsProvider.kurirLokasi!.updatedAt)}',
-                    style: GoogleFonts.inter(fontSize: 10, color: AppTheme.textLight),
+                    DateFormat('HH:mm').format(mapsProvider.kurirLokasi!.updatedAt),
+                    style: GoogleFonts.inter(fontSize: 10, color: AppTheme.textLight, fontWeight: FontWeight.w700),
                   )
                 else
                   Text(
-                    'Refresh otomatis setiap 5 detik',
+                    'Auto 5s',
                     style: GoogleFonts.inter(fontSize: 10, color: AppTheme.textLight, fontStyle: FontStyle.italic),
                   ),
               ],

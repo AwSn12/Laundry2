@@ -264,26 +264,59 @@ export default function AdminDashboard() {
                     <TableCell>{getStatusBadge(order.status_order)}</TableCell>
                     <TableCell className="font-black text-blue-600">{formatRp(order.total_bayar)}</TableCell>
                     <TableCell className="text-right px-6">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-400 hover:text-slate-900">
-                            <MoreVertical className="w-4 h-4" />
+                      {order.status_order === "menunggu konfirmasi merchant" ? (
+                        <div className="flex justify-end gap-2">
+                          <Button
+                            size="sm"
+                            onClick={() => updateStatus(order.id_order, "menunggu pickup", "Pesanan dikonfirmasi admin, menunggu penjemputan kurir.")}
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs"
+                          >
+                            ✓ Konfirmasi
                           </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-60 rounded-xl border-slate-100 shadow-xl p-2">
-                          <DropdownMenuLabel className="text-[10px] font-black uppercase tracking-widest text-slate-400 px-3 py-2">
-                            Update Status Pesanan
-                          </DropdownMenuLabel>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem onClick={() => updateStatus(order.id_order, "dijemput kurir", "Kurir sedang dalam perjalanan menjemput pakaian Anda.")} className="rounded-lg font-bold text-blue-600">Tandai Dijemput Kurir</DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => updateStatus(order.id_order, "sedang dicuci", "Pakaian Anda sedang dalam proses pencucian intensif.")} className="rounded-lg font-bold text-indigo-600">Mulai Mencuci</DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => updateStatus(order.id_order, "sedang disetrika", "Proses penyetrikaan agar pakaian rapi dan wangi.")} className="rounded-lg font-bold text-purple-600">Mulai Menyetrika</DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => updateStatus(order.id_order, "selesai", "Laundry sudah bersih dan rapi, siap untuk diantar.")} className="rounded-lg font-bold text-emerald-600">Tandai Selesai</DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => updateStatus(order.id_order, "diantar", "Kurir sedang mengantar laundry Anda ke lokasi tujuan.")} className="rounded-lg font-bold text-sky-600">Antarkan Laundry</DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem onClick={() => updateStatus(order.id_order, "selesai diterima", "Paket laundry telah diterima oleh pelanggan. Terima kasih!")} className="rounded-lg font-black text-slate-900 bg-slate-50">✅ Selesai Diterima</DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => updateStatus(order.id_order, "ditolak merchant", "Pesanan ditolak admin.")}
+                            className="border-red-200 text-red-600 hover:bg-red-50 font-bold rounded-lg text-xs"
+                          >
+                            Tolak
+                          </Button>
+                        </div>
+                      ) : order.status_order === "menunggu pickup" ? (
+                        <Button size="sm" onClick={() => updateStatus(order.id_order, "dijemput kurir", "Kurir menjemput pakaian.")} className="bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-lg text-xs">
+                          Tandai Dijemput
+                        </Button>
+                      ) : order.status_order === "dijemput kurir" ? (
+                        <Button size="sm" onClick={() => updateStatus(order.id_order, "diterima laundry", "Pakaian diterima di laundry.")} className="bg-cyan-600 hover:bg-cyan-700 text-white font-bold rounded-lg text-xs">
+                          Diterima Laundry
+                        </Button>
+                      ) : order.status_order === "diterima laundry" ? (
+                        <Button size="sm" onClick={() => updateStatus(order.id_order, "sedang dicuci", "Pakaian sedang dicuci.")} className="bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs">
+                          Mulai Cuci
+                        </Button>
+                      ) : order.status_order === "sedang dicuci" ? (
+                        <Button size="sm" onClick={() => updateStatus(order.id_order, "sedang dikeringkan", "Pakaian sedang dikeringkan.")} className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs">
+                          Mulai Keringkan
+                        </Button>
+                      ) : order.status_order === "sedang dikeringkan" ? (
+                        <Button size="sm" onClick={() => updateStatus(order.id_order, "sedang disetrika", "Pakaian sedang disetrika.")} className="bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg text-xs">
+                          Mulai Setrika
+                        </Button>
+                      ) : order.status_order === "sedang disetrika" ? (
+                        <Button size="sm" onClick={() => updateStatus(order.id_order, "siap dikirim", "Laundry siap dikirim kurir.")} className="bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-lg text-xs">
+                          Siap Dikirim
+                        </Button>
+                      ) : order.status_order === "siap dikirim" ? (
+                        <Button size="sm" onClick={() => updateStatus(order.id_order, "dalam pengantaran", "Kurir sedang mengantar laundry.")} className="bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg text-xs">
+                          Antarkan Laundry
+                        </Button>
+                      ) : ["dalam pengantaran", "diantar", "selesai"].includes(order.status_order) ? (
+                        <Button size="sm" onClick={() => updateStatus(order.id_order, "selesai diterima", "Paket laundry telah diterima pelanggan.")} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs">
+                          ✓ Selesai Diterima
+                        </Button>
+                      ) : (
+                        <span className="text-xs font-bold text-slate-400">—</span>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))

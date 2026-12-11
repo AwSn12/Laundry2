@@ -332,17 +332,79 @@ class _AdminOrderCard extends StatelessWidget {
 
   const _AdminOrderCard({required this.order, required this.statusColor, required this.statusBg, required this.onStatusUpdate});
 
-  static const List<Map<String, String>> _actions = [
-    {'status': 'dijemput kurir', 'label': 'Tandai Dijemput', 'ket': 'Kurir sedang dalam perjalanan menjemput.'},
-    {'status': 'sedang dicuci', 'label': 'Mulai Mencuci', 'ket': 'Pakaian sedang dalam proses pencucian.'},
-    {'status': 'sedang disetrika', 'label': 'Mulai Menyetrika', 'ket': 'Proses penyetrikaan agar pakaian rapi.'},
-    {'status': 'selesai', 'label': 'Tandai Selesai', 'ket': 'Laundry bersih dan rapi, siap diantar.'},
-    {'status': 'diantar', 'label': 'Antarkan Laundry', 'ket': 'Kurir sedang mengantar laundry ke tujuan.'},
-    {'status': 'selesai diterima', 'label': '✓ Selesai Diterima', 'ket': 'Paket telah diterima pelanggan.'},
-  ];
+  Widget _buildDirectButtons() {
+    switch (order.statusOrder) {
+      case 'menunggu konfirmasi merchant':
+        return Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: () => onStatusUpdate('menunggu pickup', 'Pesanan dikonfirmasi oleh admin, menunggu penjemputan kurir.'),
+                icon: const Icon(Icons.check_circle_outline, size: 16),
+                label: Text('Konfirmasi Pesanan', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 12)),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.success,
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: () => onStatusUpdate('ditolak merchant', 'Pesanan ditolak oleh admin.'),
+              icon: const Icon(Icons.close, size: 16),
+              label: Text('Tolak', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 12)),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.error,
+                side: const BorderSide(color: AppTheme.error),
+                padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ],
+        );
+      case 'menunggu pickup':
+        return _singleActionBtn('Tandai Dijemput Kurir', Icons.delivery_dining, const Color(0xFFEA580C), 'dijemput kurir', 'Kurir sedang dalam perjalanan menjemput pakaian.');
+      case 'dijemput kurir':
+        return _singleActionBtn('Diterima Laundry', Icons.store, const Color(0xFF0891B2), 'diterima laundry', 'Pakaian telah diterima di workshop laundry.');
+      case 'diterima laundry':
+        return _singleActionBtn('Mulai Mencuci', Icons.local_laundry_service, AppTheme.primary, 'sedang dicuci', 'Pakaian sedang dalam proses pencucian.');
+      case 'sedang dicuci':
+        return _singleActionBtn('Mulai Keringkan', Icons.air, const Color(0xFF4F46E5), 'sedang dikeringkan', 'Pakaian sedang dalam proses pengeringan.');
+      case 'sedang dikeringkan':
+        return _singleActionBtn('Mulai Menyetrika', Icons.iron, const Color(0xFF7C3AED), 'sedang disetrika', 'Proses penyetrikaan agar pakaian rapi dan wangi.');
+      case 'sedang disetrika':
+        return _singleActionBtn('Tandai Siap Dikirim', Icons.inventory_2, const Color(0xFF0D9488), 'siap dikirim', 'Laundry selesai diproses dan siap diantar kurir.');
+      case 'siap dikirim':
+        return _singleActionBtn('Antarkan Laundry', Icons.local_shipping, const Color(0xFF0284C7), 'dalam pengantaran', 'Kurir sedang mengantar laundry ke alamat pelanggan.');
+      case 'dalam pengantaran':
+      case 'diantar':
+      case 'selesai':
+        return _singleActionBtn('✓ Selesai Diterima', Icons.done_all, AppTheme.success, 'selesai diterima', 'Paket laundry telah diterima pelanggan.');
+      default:
+        return const SizedBox.shrink();
+    }
+  }
+
+  Widget _singleActionBtn(String label, IconData icon, Color color, String nextStatus, String ket) {
+    return SizedBox(
+      width: double.infinity,
+      child: FilledButton.icon(
+        onPressed: () => onStatusUpdate(nextStatus, ket),
+        icon: Icon(icon, size: 16),
+        label: Text(label, style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 12)),
+        style: FilledButton.styleFrom(
+          backgroundColor: color,
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final actionWidget = _buildDirectButtons();
     return GestureDetector(
       onTap: () => showOrderDetailSheet(context, order),
       child: Container(
@@ -379,20 +441,21 @@ class _AdminOrderCard extends StatelessWidget {
             children: [
               const Icon(Icons.person_outline, size: 14, color: AppTheme.textLight),
               const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  order.user?.nama ?? 'Pelanggan',
+                  style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textMid),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
               Text('Rp ${NumberFormat('#,###').format(order.totalBayar)}',
                   style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w800, color: AppTheme.primary)),
-              const Spacer(),
-              PopupMenuButton<Map<String, String>>(
-                icon: const Icon(Icons.more_vert, color: AppTheme.textMid, size: 20),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                itemBuilder: (_) => _actions.map((a) => PopupMenuItem(
-                  value: a,
-                  child: Text(a['label']!, style: GoogleFonts.inter(fontWeight: FontWeight.w600, fontSize: 13)),
-                )).toList(),
-                onSelected: (a) => onStatusUpdate(a['status']!, a['ket']!),
-              ),
             ],
           ),
+          if (actionWidget is! SizedBox) ...[
+            const SizedBox(height: 12),
+            actionWidget,
+          ],
         ],
       ),
     ));

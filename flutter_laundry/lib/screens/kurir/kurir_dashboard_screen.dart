@@ -1,13 +1,18 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/haversine_util.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/order_provider.dart';
 import '../../providers/maps_provider.dart';
@@ -244,7 +249,7 @@ class _KurirDashboardScreenState extends State<KurirDashboardScreen> {
   }
 }
 
-// ─── Order Card (TANPA tombol kamera) ────────────────────────────────────────
+// ─── Order Card dengan Peta Rute Rumah Pelanggan & Wajib Foto Bukti ──────────
 class _KurirOrderCard extends StatelessWidget {
   final OrderModel order;
   final void Function(String status, String ket) onUpdate;
@@ -254,6 +259,38 @@ class _KurirOrderCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isPickup = order.statusOrder.contains('pickup') || order.statusOrder == 'dijemput kurir';
+    final isActiveTask = ['menunggu pickup', 'dijemput kurir', 'siap dikirim', 'dalam pengantaran'].contains(order.statusOrder);
+    final mapsProvider = context.watch<MapsProvider>();
+
+    final double? destLat = isPickup ? order.pickupLatitude : (order.deliveryLatitude ?? order.pickupLatitude);
+    final double? destLng = isPickup ? order.pickupLongitude : (order.deliveryLongitude ?? order.pickupLongitude);
+    final LatLng? customerPoint = (destLat != null && destLng != null && destLat != 0 && destLng != 0)
+        ? LatLng(destLat, destLng)
+        : null;
+    final LatLng? mitraPoint = (order.mitra?.latitude != null && order.mitra?.longitude != null && order.mitra!.latitude != 0 && order.mitra!.longitude != 0)
+        ? LatLng(order.mitra!.latitude!, order.mitra!.longitude!)
+        : null;
+    final LatLng? kurirPoint = (mapsProvider.kurirLat != null && mapsProvider.kurirLng != null)
+        ? LatLng(mapsProvider.kurirLat!, mapsProvider.kurirLng!)
+        : null;
+    final LatLng mapCenter = customerPoint ?? kurirPoint ?? mitraPoint ?? const LatLng(-6.2804, 107.1623);
+
+    final List<LatLng> routePoints = [];
+    if (kurirPoint != null) routePoints.add(kurirPoint);
+    if (customerPoint != null) routePoints.add(customerPoint);
+    if (mitraPoint != null && order.statusOrder == 'dijemput kurir') routePoints.add(mitraPoint);
+
+    String? jarakKeRumah;
+    if (kurirPoint != null && customerPoint != null) {
+      final km = HaversineUtil.hitungJarak(
+        lat1: kurirPoint.latitude,
+        lon1: kurirPoint.longitude,
+        lat2: customerPoint.latitude,
+        lon2: customerPoint.longitude,
+      );
+      jarakKeRumah = HaversineUtil.formatJarak(km);
+    }
+
     return GestureDetector(
       onTap: () => showOrderDetailSheet(context, order),
       child: Container(
@@ -266,86 +303,207 @@ class _KurirOrderCard extends StatelessWidget {
         ),
         child: Padding(
           padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Order Header
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(color: const Color(0xFF0F172A), borderRadius: BorderRadius.circular(6)),
-                        child: Text('ORD-#${order.kodeOrder}', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w800, color: Colors.white).copyWith(fontFamily: 'monospace')),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(order.layanan?.namaLayanan ?? '-', style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w900, color: AppTheme.textDark)),
-                      Row(
-                        children: [
-                          const Icon(Icons.access_time, size: 12, color: AppTheme.primary),
-                          const SizedBox(width: 4),
-                          Text('${order.jamPickup} WIB', style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primary)),
-                        ],
-                      ),
-                    ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Order Header
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(color: const Color(0xFF0F172A), borderRadius: BorderRadius.circular(6)),
+                              child: Text('ORD-#${order.kodeOrder}', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w800, color: Colors.white).copyWith(fontFamily: 'monospace')),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: isPickup ? const Color(0xFFFFF7ED) : const Color(0xFFEFF6FF),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                order.statusOrder.toUpperCase(),
+                                style: GoogleFonts.inter(fontSize: 9, fontWeight: FontWeight.w800, color: isPickup ? const Color(0xFFEA580C) : AppTheme.primary),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(order.layanan?.namaLayanan ?? '-', style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w900, color: AppTheme.textDark)),
+                        Row(
+                          children: [
+                            const Icon(Icons.access_time, size: 12, color: AppTheme.primary),
+                            const SizedBox(width: 4),
+                            Text('${order.jamPickup} WIB • ${order.user?.nama ?? "Pelanggan"}', style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primary)),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: isPickup ? const Color(0xFFFFF7ED) : const Color(0xFFEFF6FF),
-                    borderRadius: BorderRadius.circular(14),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: isPickup ? const Color(0xFFFFF7ED) : const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(
+                      isPickup ? Icons.inventory_2_outlined : Icons.local_shipping_outlined,
+                      color: isPickup ? const Color(0xFFEA580C) : AppTheme.primary,
+                      size: 24,
+                    ),
                   ),
-                  child: Icon(
-                    isPickup ? Icons.inventory_2_outlined : Icons.local_shipping_outlined,
-                    color: isPickup ? const Color(0xFFEA580C) : AppTheme.primary,
-                    size: 24,
+                ],
+              ),
+              const SizedBox(height: 14),
+              const Divider(height: 1),
+              const SizedBox(height: 14),
+
+              // Address & Customer
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.location_on, size: 16, color: Colors.red),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isPickup ? 'ALAMAT PENJEMPUTAN (RUMAH PELANGGAN)' : 'ALAMAT PENGANTARAN (RUMAH PELANGGAN)',
+                          style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w800, color: AppTheme.textLight, letterSpacing: 1.2),
+                        ),
+                        Text(
+                          isPickup ? order.alamatPickup : order.alamatDelivery,
+                          style: GoogleFonts.inter(fontSize: 12, color: AppTheme.textMid, fontStyle: FontStyle.italic),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+
+              // Embedded Mini Map ke Rumah Pelanggan untuk tugas aktif
+              if (isActiveTask) ...[
+                const SizedBox(height: 14),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: SizedBox(
+                    height: 170,
+                    child: Stack(
+                      children: [
+                        FlutterMap(
+                          options: MapOptions(
+                            initialCenter: mapCenter,
+                            initialZoom: 14.5,
+                          ),
+                          children: [
+                            TileLayer(
+                              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                              userAgentPackageName: 'com.ravlaundry.app',
+                            ),
+                            if (routePoints.length >= 2)
+                              PolylineLayer(
+                                polylines: [
+                                  Polyline(points: routePoints, strokeWidth: 4, color: AppTheme.primary),
+                                ],
+                              ),
+                            MarkerLayer(
+                              markers: [
+                                if (customerPoint != null)
+                                  Marker(
+                                    point: customerPoint,
+                                    width: 86,
+                                    height: 58,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(color: Colors.red.shade600, borderRadius: BorderRadius.circular(6)),
+                                          child: Text('Pelanggan', style: GoogleFonts.inter(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800)),
+                                        ),
+                                        const Icon(Icons.home_rounded, color: Colors.red, size: 30),
+                                      ],
+                                    ),
+                                  ),
+                                if (mitraPoint != null)
+                                  Marker(
+                                    point: mitraPoint,
+                                    width: 70,
+                                    height: 58,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(color: AppTheme.success, borderRadius: BorderRadius.circular(6)),
+                                          child: Text('Laundry', style: GoogleFonts.inter(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800)),
+                                        ),
+                                        const Icon(Icons.store_rounded, color: AppTheme.success, size: 28),
+                                      ],
+                                    ),
+                                  ),
+                                if (kurirPoint != null)
+                                  Marker(
+                                    point: kurirPoint,
+                                    width: 44,
+                                    height: 44,
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: AppTheme.primary,
+                                        border: Border.all(color: Colors.white, width: 2),
+                                      ),
+                                      child: const Icon(Icons.delivery_dining, color: Colors.white, size: 22),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        Positioned(
+                          top: 8,
+                          left: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0F172A).withValues(alpha: 0.85),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              jarakKeRumah != null ? '📍 $jarakKeRumah ke rumah pelanggan' : '📍 Peta lokasi pelanggan',
+                              style: GoogleFonts.inter(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 16),
-            const Divider(height: 1),
-            const SizedBox(height: 16),
 
-            // Address & Customer
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.location_on, size: 16, color: Colors.red, shadows: []),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('ALAMAT TUJUAN', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w800, color: AppTheme.textLight, letterSpacing: 1.5)),
-                      Text(
-                        isPickup ? order.alamatPickup : order.alamatDelivery,
-                        style: GoogleFonts.inter(fontSize: 12, color: AppTheme.textMid, fontStyle: FontStyle.italic),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
 
-            // Action Button ONLY (tombol kamera dihapus)
-            SizedBox(width: double.infinity, child: _buildActionButton(context, order)),
-          ],
+              // Action Buttons (dengan syarat wajib foto bukti saat Jemput & Selesai Antar)
+              SizedBox(width: double.infinity, child: _buildActionButton(context, order, customerPoint)),
+            ],
+          ),
         ),
       ),
-    ));
+    );
   }
 
-  Future<void> _launchMaps(BuildContext context, String address) async {
-    // Karena OrderModel tidak memiliki field latitude/longitude, kita gunakan alamat text (fallback)
-    final url = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${Uri.encodeComponent(address)}');
-    
+  Future<void> _launchMaps(BuildContext context, String address, LatLng? coords) async {
+    final dest = coords != null ? '${coords.latitude},${coords.longitude}' : Uri.encodeComponent(address);
+    final url = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$dest');
+
     try {
       if (await canLaunchUrl(url)) {
         await launchUrl(url, mode: LaunchMode.externalApplication);
@@ -365,7 +523,151 @@ class _KurirOrderCard extends StatelessWidget {
     }
   }
 
-  Widget _buildActionButton(BuildContext context, OrderModel order) {
+  // Dialog wajib foto bukti sebelum konfirmasi jemput / selesai antar
+  Future<void> _showPhotoProofDialog({
+    required BuildContext context,
+    required String title,
+    required String subtitle,
+    required String confirmLabel,
+    required Color confirmColor,
+    required String nextStatus,
+    required String baseKeterangan,
+  }) async {
+    final picker = ImagePicker();
+    XFile? pickedImage;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(color: confirmColor.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+                        child: Icon(Icons.camera_alt_rounded, color: confirmColor, size: 22),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(title, style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w900, color: AppTheme.textDark)),
+                            Text(subtitle, style: GoogleFonts.inter(fontSize: 12, color: AppTheme.textMid)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Preview foto atau box wajib foto
+                  if (pickedImage != null)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.file(
+                        File(pickedImage!.path),
+                        height: 200,
+                        width: double.infinity,
+                        fit: BoxFit.cover,
+                      ),
+                    )
+                  else
+                    Container(
+                      height: 150,
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: AppTheme.bgLight,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppTheme.border, style: BorderStyle.solid),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.add_a_photo_outlined, size: 36, color: AppTheme.textLight),
+                          const SizedBox(height: 8),
+                          Text('Wajib ambil foto bukti terlebih dahulu', style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textMid)),
+                          Text('Agar transaksi aman & terverifikasi', style: GoogleFonts.inter(fontSize: 11, color: AppTheme.textLight)),
+                        ],
+                      ),
+                    ),
+
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final img = await picker.pickImage(source: ImageSource.camera, imageQuality: 70);
+                            if (img != null) setSheetState(() => pickedImage = img);
+                          },
+                          icon: const Icon(Icons.camera_alt, size: 18),
+                          label: const Text('Ambil Foto'),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final img = await picker.pickImage(source: ImageSource.gallery, imageQuality: 70);
+                            if (img != null) setSheetState(() => pickedImage = img);
+                          },
+                          icon: const Icon(Icons.photo_library_outlined, size: 18),
+                          label: const Text('Dari Galeri'),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: pickedImage == null
+                          ? null
+                          : () {
+                              Navigator.of(sheetCtx).pop();
+                              onUpdate(nextStatus, '$baseKeterangan [Foto Bukti Terverifikasi]');
+                            },
+                      icon: const Icon(Icons.verified, size: 18),
+                      label: Text(
+                        pickedImage == null ? 'Foto Bukti Wajib Diambil Dulu' : confirmLabel,
+                        style: GoogleFonts.inter(fontWeight: FontWeight.w800),
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: confirmColor,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildActionButton(BuildContext context, OrderModel order, LatLng? customerPoint) {
     Widget actionBtn;
     String targetAddress = '';
 
@@ -373,16 +675,24 @@ class _KurirOrderCard extends StatelessWidget {
       case 'menunggu pickup':
         targetAddress = order.alamatPickup;
         actionBtn = FilledButton.icon(
-          onPressed: () => onUpdate('dijemput kurir', 'Kurir sudah mengambil pakaian. Sedang menuju workshop.'),
-          icon: const Icon(Icons.check_circle, size: 18),
-          label: const Text('Konfirmasi Pickup'),
+          onPressed: () => _showPhotoProofDialog(
+            context: context,
+            title: 'Foto Bukti Jemput Pakaian',
+            subtitle: 'Foto pakaian/kantong laundry pelanggan sebelum dijemput.',
+            confirmLabel: 'Konfirmasi Jemput Pakaian',
+            confirmColor: const Color(0xFFEA580C),
+            nextStatus: 'dijemput kurir',
+            baseKeterangan: 'Kurir sudah menjemput pakaian dari rumah pelanggan.',
+          ),
+          icon: const Icon(Icons.camera_alt_rounded, size: 18),
+          label: const Text('Jemput + Foto'),
           style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEA580C), padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
         );
         break;
       case 'dijemput kurir':
         return FilledButton.icon(
           onPressed: () => onUpdate('diterima laundry', 'Pakaian telah sampai di workshop dan siap diproses.'),
-          icon: const Icon(Icons.arrow_forward, size: 18),
+          icon: const Icon(Icons.store, size: 18),
           label: const Text('Serahkan ke Laundry'),
           style: FilledButton.styleFrom(backgroundColor: AppTheme.primary, padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
         );
@@ -391,16 +701,24 @@ class _KurirOrderCard extends StatelessWidget {
         actionBtn = FilledButton.icon(
           onPressed: () => onUpdate('dalam pengantaran', 'Laundry bersih Anda sedang dalam perjalanan ke alamat tujuan.'),
           icon: const Icon(Icons.local_shipping, size: 18),
-          label: const Text('Ambil dari Laundry'),
+          label: const Text('Ambil & Antar'),
           style: FilledButton.styleFrom(backgroundColor: const Color(0xFF4F46E5), padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
         );
         break;
       case 'dalam pengantaran':
         targetAddress = order.alamatDelivery;
         actionBtn = FilledButton.icon(
-          onPressed: () => onUpdate('selesai diterima', 'Pesanan telah selesai dan diterima oleh pelanggan. Terima kasih!'),
-          icon: const Icon(Icons.done_all, size: 18),
-          label: const Text('Selesaikan Pengantaran'),
+          onPressed: () => _showPhotoProofDialog(
+            context: context,
+            title: 'Foto Bukti Pengantaran',
+            subtitle: 'Foto penyerahan paket laundry di rumah pelanggan.',
+            confirmLabel: 'Konfirmasi Selesai Diantar',
+            confirmColor: AppTheme.success,
+            nextStatus: 'selesai diterima',
+            baseKeterangan: 'Pesanan telah selesai diantar dan diterima pelanggan.',
+          ),
+          icon: const Icon(Icons.camera_alt_rounded, size: 18),
+          label: const Text('Selesai + Foto'),
           style: FilledButton.styleFrom(backgroundColor: AppTheme.success, padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
         );
         break;
@@ -415,7 +733,7 @@ class _KurirOrderCard extends StatelessWidget {
         Expanded(
           flex: 1,
           child: OutlinedButton.icon(
-            onPressed: () => _launchMaps(context, targetAddress),
+            onPressed: () => _launchMaps(context, targetAddress, customerPoint),
             icon: const Icon(Icons.navigation_outlined, size: 18),
             label: const Text('Navigasi'),
             style: OutlinedButton.styleFrom(
