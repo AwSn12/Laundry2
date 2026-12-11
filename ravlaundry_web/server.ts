@@ -258,10 +258,18 @@ async function startServer() {
       const { id_mitra } = req.query;
       const whereClause = id_mitra ? { id_mitra: Number(id_mitra) } : {};
       
-      const layanan = await prisma.layanan.findMany({ 
+      let layanan = await prisma.layanan.findMany({ 
         where: whereClause,
         orderBy: { id_layanan: "asc" } 
       });
+
+      // Fallback ke layanan default global jika mitra belum menambahkan layanan khusus
+      if (id_mitra && layanan.length === 0) {
+        layanan = await prisma.layanan.findMany({
+          where: { id_mitra: null },
+          orderBy: { id_layanan: "asc" },
+        });
+      }
       
       const mapped = layanan.map((l: any) => ({
         id_layanan: l.id_layanan,
