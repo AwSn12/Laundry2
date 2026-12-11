@@ -55,7 +55,7 @@ class _AdminManageUsersScreenState extends State<AdminManageUsersScreen> {
                   trailing: Switch(
                     value: isActive,
                     onChanged: (val) => _toggleStatus(u['id_user'], isActive),
-                    activeColor: AppTheme.success,
+                    activeThumbColor: AppTheme.success,
                   ),
                 );
               },

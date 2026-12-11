@@ -56,7 +56,7 @@ class _AdminManageKurirsScreenState extends State<AdminManageKurirsScreen> {
                   trailing: Switch(
                     value: isActive,
                     onChanged: (val) => _toggleStatus(k['id_user'], isActive),
-                    activeColor: AppTheme.success,
+                    activeThumbColor: AppTheme.success,
                   ),
                 );
               },

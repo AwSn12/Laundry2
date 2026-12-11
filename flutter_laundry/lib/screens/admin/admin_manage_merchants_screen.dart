@@ -72,10 +72,10 @@ class _AdminManageMerchantsScreenState extends State<AdminManageMerchantsScreen>
                         Row(
                           children: [
                             const Text('Verified:'),
-                            Switch(value: isVerified, onChanged: (v) => _toggleVerify(m['id'], isVerified), activeColor: Colors.blue),
+                            Switch(value: isVerified, onChanged: (v) => _toggleVerify(m['id'], isVerified), activeThumbColor: Colors.blue),
                             const Spacer(),
                             const Text('Aktif:'),
-                            Switch(value: isActive, onChanged: (v) => _toggleStatus(m['id'], isActive), activeColor: AppTheme.success),
+                            Switch(value: isActive, onChanged: (v) => _toggleStatus(m['id'], isActive), activeThumbColor: AppTheme.success),
                           ],
                         )
                       ],

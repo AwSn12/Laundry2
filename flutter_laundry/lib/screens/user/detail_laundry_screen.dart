@@ -48,8 +48,8 @@ class _DetailLaundryScreenState extends State<DetailLaundryScreen> {
     final hasLocation = userLat != null && userLng != null;
     final detail = hasLocation
         ? HaversineUtil.detailPerhitungan(
-            lat1: userLat!,
-            lon1: userLng!,
+            lat1: userLat,
+            lon1: userLng,
             lat2: mitra.latitude,
             lon2: mitra.longitude,
           )
@@ -233,14 +233,14 @@ class _DetailLaundryScreenState extends State<DetailLaundryScreen> {
                         const Divider(height: 16),
                         _InfoRow(
                           label: 'Lat User',
-                          value: userLat!.toStringAsFixed(7),
+                          value: userLat.toStringAsFixed(7),
                           icon: Icons.person_pin_circle_outlined,
                           monospace: true,
                           valueColor: AppTheme.primary,
                         ),
                         _InfoRow(
                           label: 'Lng User',
-                          value: userLng!.toStringAsFixed(7),
+                          value: userLng.toStringAsFixed(7),
                           icon: Icons.person_pin_circle_outlined,
                           monospace: true,
                           valueColor: AppTheme.primary,
@@ -266,22 +266,28 @@ class _DetailLaundryScreenState extends State<DetailLaundryScreen> {
                       else if (layananList.isEmpty)
                         const Center(child: Text('Tidak ada layanan tersedia'))
                       else
-                        ...layananList.map((layanan) => RadioListTile<LayananModel>(
-                              title: Text(layanan.namaLayanan, style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-                              subtitle: Text(
-                                'Rp ${layanan.hargaPerKg} / kg • Estimasi ${layanan.estimasiHari} hari',
-                                style: GoogleFonts.inter(fontSize: 12, color: AppTheme.textMid),
-                              ),
-                              value: layanan,
-                              groupValue: _selectedLayanan,
-                              activeColor: AppTheme.primary,
-                              contentPadding: EdgeInsets.zero,
-                              onChanged: (val) {
-                                setState(() {
-                                  _selectedLayanan = val;
-                                });
-                              },
-                            )),
+                        RadioGroup<LayananModel>(
+                          groupValue: _selectedLayanan,
+                          onChanged: (val) {
+                            setState(() {
+                              _selectedLayanan = val;
+                            });
+                          },
+                          child: Column(
+                            children: layananList
+                                .map((layanan) => RadioListTile<LayananModel>(
+                                      title: Text(layanan.namaLayanan, style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
+                                      subtitle: Text(
+                                        'Rp ${layanan.hargaPerKg} / kg • Estimasi ${layanan.estimasiHari} hari',
+                                        style: GoogleFonts.inter(fontSize: 12, color: AppTheme.textMid),
+                                      ),
+                                      value: layanan,
+                                      activeColor: AppTheme.primary,
+                                      contentPadding: EdgeInsets.zero,
+                                    ))
+                                .toList(),
+                          ),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 16),

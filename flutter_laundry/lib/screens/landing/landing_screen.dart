@@ -230,12 +230,12 @@ class LandingScreen extends StatelessWidget {
                       const SizedBox(height: 16),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(8)),
+                        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(8)),
                         child: Text('WELCOME20', style: GoogleFonts.inter(color: Colors.white, fontWeight: FontWeight.w800).copyWith(fontFamily: 'monospace')),
                       ),
                       const SizedBox(height: 8),
                       Text('Diskon 20% untuk order pertama!',
-                          style: GoogleFonts.inter(color: Colors.white.withOpacity(0.8), fontSize: 13)),
+                          style: GoogleFonts.inter(color: Colors.white.withValues(alpha: 0.8), fontSize: 13)),
                       const SizedBox(height: 24),
                       SizedBox(
                         width: double.infinity,
