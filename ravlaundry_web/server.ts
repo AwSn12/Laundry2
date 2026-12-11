@@ -2141,12 +2141,32 @@ async function startServer() {
         include: {
           user: true,
           layanan: true,
+          mitra: true,
           tracking: { orderBy: { waktu_update: "desc" } },
           pembayaran: true,
         },
       });
       if (!order) return res.status(404).json({ error: "Order tidak ditemukan." });
-      res.json(formatOrder(order));
+
+      let kurirInfo: { id_kurir: number; nama_kurir: string; no_telp: string } | null = null;
+      if (order.id_kurir) {
+        const k = await prisma.user.findUnique({
+          where: { id_user: order.id_kurir },
+          select: { id_user: true, nama: true, no_telp: true },
+        });
+        if (k) {
+          kurirInfo = {
+            id_kurir: k.id_user,
+            nama_kurir: k.nama,
+            no_telp: k.no_telp || "",
+          };
+        }
+      }
+
+      res.json({
+        ...formatOrder(order),
+        kurir: kurirInfo,
+      });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

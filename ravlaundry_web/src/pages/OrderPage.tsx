@@ -52,6 +52,11 @@ export default function OrderPage() {
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
   const [diskonPromo, setDiskonPromo] = useState<number>(0);
   const [isCheckingPromo, setIsCheckingPromo] = useState(false);
+  const [jenisPakaian, setJenisPakaian] = useState("");
+  const [jumlahItem, setJumlahItem] = useState("");
+  const [tingkatKekotoran, setTingkatKekotoran] = useState<"ringan" | "sedang" | "berat">("sedang");
+  const [pickupCoords, setPickupCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [isGettingGps, setIsGettingGps] = useState(false);
   const navigate = useNavigate();
 
   const form = useForm<z.infer<typeof formSchema>>({
@@ -69,9 +74,34 @@ export default function OrderPage() {
   });
 
   useEffect(() => {
+    if (!localStorage.getItem("token")) {
+      toast.info("Silakan login terlebih dahulu untuk membuat pesanan.");
+      navigate("/login");
+      return;
+    }
     fetchLayanan();
     fetchPromos();
   }, []);
+
+  const handleGetGps = () => {
+    if (!navigator.geolocation) {
+      toast.error("Browser tidak mendukung geolocation.");
+      return;
+    }
+    setIsGettingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setPickupCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        toast.success("Koordinat GPS berhasil diambil untuk perhitungan ongkir akurat.");
+        setIsGettingGps(false);
+      },
+      () => {
+        toast.error("Izin GPS ditolak. Anda tetap bisa melanjutkan dengan alamat manual.");
+        setIsGettingGps(false);
+      },
+      { timeout: 10000 }
+    );
+  };
 
   const fetchLayanan = async () => {
     try {
@@ -140,15 +170,37 @@ export default function OrderPage() {
   async function onSubmit(values: z.infer<typeof formSchema>) {
     setIsLoading(true);
     try {
-      await api.post("/orders", {
+      const createdRes = await api.post("/orders", {
         ...values,
         id_layanan: parseInt(values.id_layanan),
         id_mitra: mitraId ? parseInt(mitraId) : undefined,
         berat_kg: parseFloat(values.berat_kg || "0"),
+        jenis_pakaian: jenisPakaian.trim() || undefined,
+        jumlah_item: jumlahItem ? parseInt(jumlahItem, 10) : undefined,
+        tingkat_kekotoran: tingkatKekotoran,
+        pickup_latitude: pickupCoords?.lat,
+        pickup_longitude: pickupCoords?.lng,
+        delivery_latitude: pickupCoords?.lat,
+        delivery_longitude: pickupCoords?.lng,
         kode_promo: appliedPromo || undefined,
       });
       localStorage.removeItem("claimed_promo");
-      toast.success("Order berhasil dibuat! Kurir akan segera menjemput laundry Anda.");
+      const newOrder = createdRes.data;
+      if (values.metode_pembayaran !== "BAYAR DI TEMPAT" && newOrder?.id_order) {
+        try {
+          const snapRes = await api.post(`/orders/${newOrder.id_order}/midtrans/snap`);
+          if (snapRes.data?.redirect_url) {
+            window.open(snapRes.data.redirect_url, "_blank", "noopener,noreferrer");
+            toast.success("Order dibuat! Halaman pembayaran Midtrans Snap telah dibuka.");
+          } else {
+            toast.success("Order berhasil dibuat! Lanjutkan pembayaran dari Dashboard.");
+          }
+        } catch {
+          toast.success("Order berhasil dibuat! Silakan klik 'Bayar Sekarang' di Dashboard.");
+        }
+      } else {
+        toast.success("Order berhasil dibuat! Kurir akan segera menjemput laundry Anda.");
+      }
       navigate("/dashboard");
     } catch (error: any) {
       toast.error(error.response?.data?.error || "Gagal membuat order");
@@ -244,12 +296,12 @@ export default function OrderPage() {
                         </FormItem>
                       )}
                     />
-                    <div className="mt-8 pt-6 border-t border-slate-100">
+                    <div className="mt-8 pt-6 border-t border-slate-100 grid grid-cols-1 md:grid-cols-3 gap-4">
                       <FormField
                         control={form.control}
                         name="berat_kg"
                         render={({ field }) => (
-                          <FormItem className="space-y-2 max-w-xs">
+                          <FormItem className="space-y-2">
                             <FormLabel className="text-[10px] font-black uppercase tracking-widest text-slate-400">
                               Estimasi Berat Cucian (kg)
                             </FormLabel>
@@ -267,6 +319,41 @@ export default function OrderPage() {
                           </FormItem>
                         )}
                       />
+                      <div className="space-y-2">
+                        <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                          Jenis Pakaian (Opsional)
+                        </label>
+                        <Input
+                          value={jenisPakaian}
+                          onChange={(e) => setJenisPakaian(e.target.value)}
+                          placeholder="Kemeja, Celana, Kaos..."
+                          className="h-12 rounded-xl bg-slate-50 border-slate-200 font-medium"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                          Jumlah Item & Kekotoran
+                        </label>
+                        <div className="flex gap-2">
+                          <Input
+                            type="number"
+                            min="1"
+                            value={jumlahItem}
+                            onChange={(e) => setJumlahItem(e.target.value)}
+                            placeholder="Item"
+                            className="h-12 w-24 rounded-xl bg-slate-50 border-slate-200 font-bold"
+                          />
+                          <select
+                            value={tingkatKekotoran}
+                            onChange={(e) => setTingkatKekotoran(e.target.value as any)}
+                            className="h-12 flex-1 rounded-xl bg-slate-50 border border-slate-200 px-3 text-xs font-bold text-slate-700"
+                          >
+                            <option value="ringan">Ringan</option>
+                            <option value="sedang">Sedang</option>
+                            <option value="berat">Berat</option>
+                          </select>
+                        </div>
+                      </div>
                     </div>
                   </CardContent>
                 </Card>
@@ -289,6 +376,24 @@ export default function OrderPage() {
                      <CardDescription className="text-slate-500 font-medium italic">Pastikan alamat dan waktu benar agar kurir tidak tersasar.</CardDescription>
                   </CardHeader>
                   <CardContent className="p-8 space-y-6">
+                    <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-blue-50/70 border border-blue-100">
+                      <div className="text-xs text-slate-600 font-medium">
+                        {pickupCoords
+                          ? `Koordinat GPS aktif (${pickupCoords.lat.toFixed(4)}, ${pickupCoords.lng.toFixed(4)})`
+                          : "Aktifkan GPS untuk menghitung ongkos kirim akurat berdasarkan jarak."}
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={isGettingGps}
+                        onClick={handleGetGps}
+                        className="border-blue-200 text-blue-600 font-bold rounded-xl"
+                      >
+                        <MapPin className="w-3.5 h-3.5 mr-1" />
+                        {isGettingGps ? "Mengambil GPS..." : "Gunakan Lokasi GPS"}
+                      </Button>
+                    </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                       <FormField
                         control={form.control}
@@ -565,7 +670,9 @@ export default function OrderPage() {
                                </div>
                                <div className="flex justify-between items-center text-slate-600 font-medium">
                                   <span>Ongkos Kirim</span>
-                                  <span>Gratis 🎉</span>
+                                  <span className="text-xs font-bold text-slate-700">
+                                    {pickupCoords && mitraId ? "Dihitung otomatis via GPS" : "Sesuai jarak mitra"}
+                                  </span>
                                </div>
                                {diskonPromo > 0 && (
                                  <div className="flex justify-between items-center text-emerald-600 font-bold">

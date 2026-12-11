@@ -123,10 +123,33 @@ export default function TrackingPage() {
              ))}
              </div>
 
-             <div className="mt-8 bg-slate-50 border border-slate-200 rounded-xl p-6">
-                <p className="text-[11px] font-bold text-slate-500 uppercase mb-2 tracking-widest">Detail Paket:</p>
+             <div className="mt-8 bg-slate-50 border border-slate-200 rounded-xl p-6 space-y-2">
+                <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">Detail Paket:</p>
                 <div className="text-sm font-bold text-slate-900">{order.layanan?.nama_layanan} ({order.berat_kg}kg)</div>
-                <div className="text-xs text-slate-500 mt-1 italic">Catatan: {order.catatan || "-"}</div>
+                {order.jenis_pakaian && (
+                  <div className="text-xs text-slate-600">Jenis Pakaian: <span className="font-semibold">{order.jenis_pakaian}</span>{order.jumlah_item ? ` (${order.jumlah_item} item)` : ""}</div>
+                )}
+                {order.tingkat_kekotoran && (
+                  <div className="text-xs text-slate-600">Tingkat Kekotoran: <span className="font-semibold uppercase">{order.tingkat_kekotoran}</span></div>
+                )}
+                <div className="text-xs text-slate-600">
+                  Pembayaran: <span className="font-bold uppercase">{order.pembayaran?.status_pembayaran || "belum bayar"}</span> ({order.metode_pembayaran})
+                </div>
+                <div className="text-xs text-slate-500 italic">Catatan: {order.catatan || "-"}</div>
+                {(order.foto_bukti_pickup || order.foto_bukti_delivery) && (
+                  <div className="flex flex-wrap gap-3 pt-2">
+                    {order.foto_bukti_pickup && (
+                      <a href={order.foto_bukti_pickup} target="_blank" rel="noreferrer" className="text-xs font-bold text-blue-600 underline">
+                        Lihat Foto Bukti Pickup
+                      </a>
+                    )}
+                    {order.foto_bukti_delivery && (
+                      <a href={order.foto_bukti_delivery} target="_blank" rel="noreferrer" className="text-xs font-bold text-emerald-600 underline">
+                        Lihat Foto Bukti Pengantaran
+                      </a>
+                    )}
+                  </div>
+                )}
              </div>
           </div>
         </div>

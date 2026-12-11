@@ -69,6 +69,29 @@ class _OrderDetailSheet extends StatelessWidget {
                 Text('${order.beratKg} Kg', style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.textMid)),
               ],
             ),
+            if ((order.jenisPakaian != null && order.jenisPakaian!.isNotEmpty) || order.tingkatKekotoran != null) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (order.jenisPakaian != null && order.jenisPakaian!.isNotEmpty)
+                    Chip(
+                      label: Text(
+                        '${order.jenisPakaian}${order.jumlahItem != null ? ' (${order.jumlahItem} item)' : ''}',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  if (order.tingkatKekotoran != null)
+                    Chip(
+                      label: Text(
+                        'Kekotoran: ${order.tingkatKekotoran!.toUpperCase()}',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 12),
             
             // Jadwal Pickup
@@ -110,7 +133,20 @@ class _OrderDetailSheet extends StatelessWidget {
             const SizedBox(height: 24),
             
             // Rincian Biaya
-            Text('Rincian Pembayaran', style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.textDark, letterSpacing: 1.2)),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Rincian Pembayaran', style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.textDark, letterSpacing: 1.2)),
+                Text(
+                  (order.pembayaran?.statusPembayaran ?? 'belum bayar').toUpperCase(),
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: order.pembayaran?.statusPembayaran == 'lunas' ? AppTheme.success : const Color(0xFFD97706),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 12),
             _buildCostRow('Subtotal', order.subtotal),
             const SizedBox(height: 6),

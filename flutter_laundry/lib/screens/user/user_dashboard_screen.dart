@@ -18,12 +18,24 @@ class UserDashboardScreen extends StatefulWidget {
 }
 
 class _UserDashboardScreenState extends State<UserDashboardScreen> {
+  Map<String, dynamic>? _featuredPromo;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<OrderProvider>().fetchOrders();
+      _loadFeaturedPromo();
     });
+  }
+
+  Future<void> _loadFeaturedPromo() async {
+    try {
+      final promos = await ApiService.getPromos();
+      if (mounted && promos.isNotEmpty) {
+        setState(() => _featuredPromo = promos.first);
+      }
+    } catch (_) {}
   }
 
   Color _statusBg(String status) {
@@ -82,7 +94,18 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                 actions: [
                   IconButton(
                     icon: const Icon(Icons.notifications_outlined),
-                    onPressed: () {},
+                    onPressed: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            activeOrders.isEmpty
+                                ? 'Belum ada pembaruan pesanan aktif saat ini.'
+                                : 'Anda memiliki ${activeOrders.length} pesanan aktif. Ketuk order untuk melacak status terbaru.',
+                          ),
+                          backgroundColor: AppTheme.primary,
+                        ),
+                      );
+                    },
                     color: AppTheme.textMid,
                   ),
                   PopupMenuButton(
@@ -124,7 +147,12 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                           const SizedBox(width: 10),
                           _StatCard(label: 'Selesai', value: historyOrders.length.toString(), icon: Icons.check_circle_outline, color: AppTheme.success),
                           const SizedBox(width: 10),
-                          const _StatCard(label: 'Poin', value: '120', icon: Icons.star_outline, color: Color(0xFFD97706)),
+                          _StatCard(
+                            label: 'Poin',
+                            value: '${historyOrders.where((o) => o.statusOrder == 'selesai diterima').length * 50}',
+                            icon: Icons.star_outline,
+                            color: const Color(0xFFD97706),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 20),
@@ -148,9 +176,19 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                                     child: Text('Limited Promo', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w800, color: AppTheme.primaryLight, letterSpacing: 1)),
                                   ),
                                   const SizedBox(height: 8),
-                                  Text('Diskon 30%\nLiburan Musim Panas!', style: GoogleFonts.inter(fontWeight: FontWeight.w900, color: Colors.white, height: 1.2)),
+                                  Text(
+                                    _featuredPromo != null
+                                        ? (_featuredPromo!['tipe_diskon'] == 'persen'
+                                            ? 'Diskon ${(_featuredPromo!['diskon'] as num).toStringAsFixed(0)}%\nPromo Aktif RAVLaundry!'
+                                            : 'Hemat Rp ${NumberFormat('#,###').format(_featuredPromo!['diskon'] ?? 0)}\nPromo Aktif RAVLaundry!')
+                                        : 'Promo Spesial\nRAVLaundry Aktif!',
+                                    style: GoogleFonts.inter(fontWeight: FontWeight.w900, color: Colors.white, height: 1.2),
+                                  ),
                                   const SizedBox(height: 8),
-                                  Text('Kode: SUMMER30', style: GoogleFonts.inter(fontSize: 12, color: Colors.white70, fontWeight: FontWeight.w600)),
+                                  Text(
+                                    'Kode: ${_featuredPromo?['kode_promo'] ?? 'CUCIHEMAT10'}',
+                                    style: GoogleFonts.inter(fontSize: 12, color: Colors.white70, fontWeight: FontWeight.w600),
+                                  ),
                                 ],
                               ),
                             ),

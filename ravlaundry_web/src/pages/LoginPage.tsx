@@ -37,11 +37,15 @@ export default function LoginPage() {
       localStorage.setItem("user", JSON.stringify(response.data.user));
       
       toast.success(`Selamat datang kembali, ${response.data.user.nama}!`);
-      
-      if (response.data.user.role === "ADMIN") {
+
+      const roleKey = (response.data.user.role_key || response.data.user.role || "").toString().toUpperCase();
+      if (roleKey === "ADMIN" || roleKey === "SUPER_ADMIN") {
         navigate("/admin");
-      } else if (response.data.user.role === "KURIR") {
+      } else if (roleKey === "KURIR" || roleKey === "COURIER") {
         navigate("/kurir");
+      } else if (roleKey === "MERCHANT" || roleKey === "ADMIN_LAUNDRY") {
+        toast.info("Akun Mitra Laundry: kelola pesanan & layanan melalui aplikasi Android RAVLaundry.");
+        navigate("/dashboard");
       } else {
         navigate("/dashboard");
       }

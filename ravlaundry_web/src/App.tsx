@@ -124,7 +124,7 @@ function Navbar() {
               <Link to="/#services" onClick={() => setIsOpen(false)} className="block text-sm font-medium text-slate-600">Layanan</Link>
               {token ? (
                 <>
-                  <Link to="/dashboard" onClick={() => setIsOpen(false)} className="block text-sm font-medium text-slate-600">Dashboard</Link>
+                  <Link to={dashboardPath} onClick={() => setIsOpen(false)} className="block text-sm font-medium text-slate-600">Dashboard</Link>
                   <Button onClick={handleLogout} variant="outline" className="w-full justify-start text-red-500 border-red-200">
                     <LogOut className="mr-2 w-4 h-4" /> Logout
                   </Button>
