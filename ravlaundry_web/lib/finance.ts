@@ -156,7 +156,7 @@ export async function recordPaymentSettlement(prisma: PrismaClient, orderId: num
         });
       }
     }
-  });
+  }, { maxWait: 10000, timeout: 25000 });
 
   // Jika order sudah selesai saat settlement tiba, langsung rilis saldo ke tersedia
   const fresh = await prisma.order.findUnique({
@@ -298,7 +298,7 @@ export async function releaseOrderEarningsOnCompletion(prisma: PrismaClient, ord
         });
       }
     }
-  });
+  }, { maxWait: 10000, timeout: 25000 });
 }
 
 /**
@@ -430,7 +430,7 @@ export async function createPayoutRequest(
     });
 
     return payout;
-  });
+  }, { maxWait: 10000, timeout: 25000 });
 }
 
 /**
@@ -521,5 +521,5 @@ export async function processPayoutDecision(
     }
 
     return tx.payoutRequest.findUnique({ where: { id_payout: input.payoutId } });
-  });
+  }, { maxWait: 10000, timeout: 25000 });
 }
