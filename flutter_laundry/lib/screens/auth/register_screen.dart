@@ -116,8 +116,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     text: TextSpan(
                       style: GoogleFonts.inter(fontSize: 20, fontWeight: FontWeight.w900, color: AppTheme.textDark),
                       children: const [
-                        TextSpan(text: 'LAUNDRY'),
-                        TextSpan(text: 'KU', style: TextStyle(color: AppTheme.primary)),
+                        TextSpan(text: 'RAV'),
+                        TextSpan(text: 'LAUNDRY', style: TextStyle(color: AppTheme.primary)),
                       ],
                     ),
                   ),

@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../data/models/user_model.dart';
 import '../data/services/api_service.dart';
@@ -111,6 +112,28 @@ class AuthProvider extends ChangeNotifier {
   }
 
   String _parseError(dynamic e) {
+    if (e is DioException) {
+      final data = e.response?.data;
+      if (data is Map && data['error'] is String && (data['error'] as String).trim().isNotEmpty) {
+        return (data['error'] as String).trim();
+      }
+      if (data is Map && data['message'] is String && (data['message'] as String).trim().isNotEmpty) {
+        return (data['message'] as String).trim();
+      }
+      if (e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.sendTimeout) {
+        return 'Koneksi ke server timeout. Periksa internet Anda dan coba lagi.';
+      }
+      if (e.type == DioExceptionType.connectionError) {
+        return 'Tidak dapat terhubung ke server. Periksa koneksi internet Anda.';
+      }
+      final code = e.response?.statusCode;
+      if (code == 400) return 'Data tidak valid atau sudah terdaftar.';
+      if (code == 401) return 'Email/username atau password salah.';
+      if (code == 403) return 'Akses ditolak.';
+      if (code != null && code >= 500) return 'Server sedang sibuk. Coba lagi beberapa saat.';
+    }
     if (e is Exception) return e.toString().replaceAll('Exception: ', '');
     return 'Terjadi kesalahan. Coba lagi.';
   }
