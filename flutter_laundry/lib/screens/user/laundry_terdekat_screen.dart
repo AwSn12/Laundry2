@@ -14,8 +14,6 @@ class LaundryTerdekatScreen extends StatefulWidget {
 }
 
 class _LaundryTerdekatScreenState extends State<LaundryTerdekatScreen> {
-  bool _showDebugPanel = false;
-
   @override
   void initState() {
     super.initState();
@@ -69,20 +67,6 @@ class _LaundryTerdekatScreenState extends State<LaundryTerdekatScreen> {
                   ],
                 ),
                 actions: [
-                  // Tombol debug untuk jurnal
-                  IconButton(
-                    tooltip: 'Panel Debug Jurnal',
-                    icon: Icon(
-                      _showDebugPanel
-                          ? Icons.bug_report
-                          : Icons.bug_report_outlined,
-                      color: _showDebugPanel
-                          ? AppTheme.primary
-                          : AppTheme.textMid,
-                    ),
-                    onPressed: () =>
-                        setState(() => _showDebugPanel = !_showDebugPanel),
-                  ),
                   // Refresh GPS
                   lbs.isGettingLocation
                       ? const Padding(
@@ -117,12 +101,6 @@ class _LaundryTerdekatScreenState extends State<LaundryTerdekatScreen> {
                       // GPS Info Card
                       _GpsInfoCard(lbs: lbs),
                       const SizedBox(height: 12),
-
-                      // Debug Panel (collapsible, untuk jurnal)
-                      if (_showDebugPanel) ...[
-                        _DebugUserPanel(lbs: lbs),
-                        const SizedBox(height: 12),
-                      ],
 
                       // Header daftar
                       Row(
@@ -209,7 +187,6 @@ class _LaundryTerdekatScreenState extends State<LaundryTerdekatScreen> {
                           mitra: mitra,
                           rank: i + 1,
                           hasLocation: lbs.hasLocation,
-                          showDebug: _showDebugPanel,
                           onTap: () => context.push(
                             '/laundry-terdekat/${mitra.id}',
                             extra: {
@@ -324,99 +301,17 @@ class _GpsInfoCard extends StatelessWidget {
   }
 }
 
-// ─── Debug Panel (untuk pengujian jurnal) ────────────────────────────────────
-class _DebugUserPanel extends StatelessWidget {
-  final LbsProvider lbs;
-  const _DebugUserPanel({required this.lbs});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.science_outlined, color: Color(0xFF38BDF8), size: 16),
-              const SizedBox(width: 6),
-              Text(
-                'Panel Debug — Data GPS User (Jurnal)',
-                style: GoogleFonts.inter(
-                  fontSize: 12,
-                  color: const Color(0xFF38BDF8),
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          _DebugRow(label: 'Latitude User', value: lbs.userLat?.toStringAsFixed(7) ?? 'Belum ada'),
-          _DebugRow(label: 'Longitude User', value: lbs.userLng?.toStringAsFixed(7) ?? 'Belum ada'),
-          _DebugRow(label: 'Status GPS', value: lbs.statusGps),
-          _DebugRow(label: 'Jumlah Mitra', value: '${lbs.mitraSorted.length} mitra laundry'),
-          _DebugRow(
-            label: 'Sorted by',
-            value: lbs.hasLocation ? 'Jarak Haversine ↑' : 'Belum terurut',
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DebugRow extends StatelessWidget {
-  final String label;
-  final String value;
-  const _DebugRow({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 120,
-            child: Text(
-              label,
-              style: GoogleFonts.inconsolata(
-                  fontSize: 11, color: const Color(0xFF94A3B8)),
-            ),
-          ),
-          const Text(' : ',
-              style: TextStyle(color: Color(0xFF475569), fontSize: 11)),
-          Expanded(
-            child: Text(
-              value,
-              style: GoogleFonts.inconsolata(
-                  fontSize: 11, color: Colors.white, fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 // ─── Mitra Card ───────────────────────────────────────────────────────────────
 class _MitraCard extends StatelessWidget {
   final MitraLaundryModel mitra;
   final int rank;
   final bool hasLocation;
-  final bool showDebug;
   final VoidCallback onTap;
 
   const _MitraCard({
     required this.mitra,
     required this.rank,
     required this.hasLocation,
-    required this.showDebug,
     required this.onTap,
   });
 
@@ -595,12 +490,6 @@ class _MitraCard extends StatelessWidget {
                   ),
               ],
             ),
-
-            // Debug info (jika debug panel aktif)
-            if (showDebug && hasLocation) ...[
-              const SizedBox(height: 10),
-              _DebugHaversineRow(mitra: mitra),
-            ],
           ],
         ),
       ),
@@ -649,41 +538,6 @@ class _InfoChip extends StatelessWidget {
                   fontWeight: FontWeight.w800),
               maxLines: 1,
               overflow: TextOverflow.ellipsis),
-        ],
-      ),
-    );
-  }
-}
-
-// ─── Debug Haversine mini panel ───────────────────────────────────────────────
-class _DebugHaversineRow extends StatelessWidget {
-  final MitraLaundryModel mitra;
-  const _DebugHaversineRow({required this.mitra});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '🔬 Haversine Debug',
-            style: GoogleFonts.inconsolata(
-                fontSize: 10, color: const Color(0xFF38BDF8)),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Lat Laundry: ${mitra.latitude.toStringAsFixed(7)}\n'
-            'Lng Laundry: ${mitra.longitude.toStringAsFixed(7)}\n'
-            'Jarak: ${mitra.jarakKm?.toStringAsFixed(6) ?? "-"} km',
-            style: GoogleFonts.inconsolata(
-                fontSize: 10, color: Colors.white70, height: 1.5),
-          ),
         ],
       ),
     );

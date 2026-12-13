@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/utils/haversine_util.dart';
 import '../../data/models/mitra_laundry_model.dart';
 
 import 'package:provider/provider.dart';
@@ -46,14 +45,6 @@ class _DetailLaundryScreenState extends State<DetailLaundryScreen> {
     final layananList = orderProv.layanan;
 
     final hasLocation = userLat != null && userLng != null;
-    final detail = hasLocation
-        ? HaversineUtil.detailPerhitungan(
-            lat1: userLat,
-            lon1: userLng,
-            lat2: mitra.latitude,
-            lon2: mitra.longitude,
-          )
-        : null;
 
     return Scaffold(
       backgroundColor: AppTheme.bgLight,
@@ -250,12 +241,6 @@ class _DetailLaundryScreenState extends State<DetailLaundryScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // ─── Panel Haversine (untuk jurnal) ───────────────────
-                  if (detail != null) ...[
-                    _HaversinePanel(detail: detail),
-                    const SizedBox(height: 16),
-                  ],
-
                   // ─── Layanan List ─────────────────────────────────────
                   _SectionCard(
                     title: 'Pilih Layanan',
@@ -343,160 +328,6 @@ class _DetailLaundryScreenState extends State<DetailLaundryScreen> {
         behavior: SnackBarBehavior.floating,
         shape:
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
-  }
-}
-
-// ─── Haversine Detail Panel ───────────────────────────────────────────────────
-class _HaversinePanel extends StatefulWidget {
-  final Map<String, dynamic> detail;
-  const _HaversinePanel({required this.detail});
-
-  @override
-  State<_HaversinePanel> createState() => _HaversinePanelState();
-}
-
-class _HaversinePanelState extends State<_HaversinePanel> {
-  bool _expanded = true;
-
-  @override
-  Widget build(BuildContext context) {
-    final d = widget.detail;
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        children: [
-          InkWell(
-            onTap: () => setState(() => _expanded = !_expanded),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  const Icon(Icons.science_outlined,
-                      color: Color(0xFF38BDF8), size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Tabel Perhitungan Haversine (Jurnal)',
-                      style: GoogleFonts.inter(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF38BDF8),
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    _expanded
-                        ? Icons.keyboard_arrow_up
-                        : Icons.keyboard_arrow_down,
-                    color: const Color(0xFF64748B),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (_expanded) ...[
-            const Divider(height: 1, color: Color(0xFF1E293B)),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  _HRow('R (Jari-jari Bumi)', '${d['R']} km'),
-                  _HRow('Lat User (°)', d['lat_user'].toStringAsFixed(7)),
-                  _HRow('Lng User (°)', d['lon_user'].toStringAsFixed(7)),
-                  _HRow('Lat Laundry (°)', d['lat_laundry'].toStringAsFixed(7)),
-                  _HRow('Lng Laundry (°)', d['lon_laundry'].toStringAsFixed(7)),
-                  _HRow('ΔLat (°)', d['delta_lat_deg'].toStringAsFixed(7)),
-                  _HRow('ΔLng (°)', d['delta_lon_deg'].toStringAsFixed(7)),
-                  _HRow('ΔLat (rad)', d['delta_lat_rad'].toStringAsFixed(8)),
-                  _HRow('ΔLng (rad)', d['delta_lon_rad'].toStringAsFixed(8)),
-                  _HRow('Nilai a', d['nilai_a'].toStringAsFixed(10)),
-                  _HRow('Nilai c', d['nilai_c'].toStringAsFixed(8)),
-                  const Divider(height: 16, color: Color(0xFF1E293B)),
-                  _HRow(
-                    '✅ Jarak (km)',
-                    '${d['jarak_km'].toStringAsFixed(4)} km',
-                    highlight: true,
-                  ),
-                  _HRow(
-                    '✅ Jarak (m)',
-                    '${d['jarak_m'].toStringAsFixed(1)} m',
-                    highlight: true,
-                  ),
-                  const SizedBox(height: 8),
-                  // Formula display
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1E293B),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      'd = 2R × atan2(√a, √(1−a))\n'
-                      'a = sin²(Δlat/2) + cos(φ₁)·cos(φ₂)·sin²(Δλ/2)',
-                      style: GoogleFonts.inconsolata(
-                        fontSize: 10,
-                        color: const Color(0xFF94A3B8),
-                        height: 1.6,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _HRow extends StatelessWidget {
-  final String label;
-  final String value;
-  final bool highlight;
-  const _HRow(this.label, this.value, {this.highlight = false});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Expanded(
-            flex: 5,
-            child: Text(
-              label,
-              style: GoogleFonts.inconsolata(
-                fontSize: 11,
-                color: highlight
-                    ? const Color(0xFF4ADE80)
-                    : const Color(0xFF94A3B8),
-                fontWeight:
-                    highlight ? FontWeight.w700 : FontWeight.w400,
-              ),
-            ),
-          ),
-          Expanded(
-            flex: 5,
-            child: Text(
-              value,
-              style: GoogleFonts.inconsolata(
-                fontSize: 11,
-                color: highlight ? Colors.white : const Color(0xFFCBD5E1),
-                fontWeight:
-                    highlight ? FontWeight.w700 : FontWeight.w400,
-              ),
-              textAlign: TextAlign.right,
-            ),
-          ),
-        ],
       ),
     );
   }
