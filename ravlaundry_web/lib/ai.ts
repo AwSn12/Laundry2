@@ -2,7 +2,7 @@ import { FAQ_ITEMS } from "./faq.js";
 
 export const AI_MAX_MESSAGE_LENGTH = 500;
 export const AI_MAX_HISTORY_TURNS = 8;
-const GEMINI_TIMEOUT_MS = 15000;
+const GEMINI_TIMEOUT_MS = 7000;
 
 export interface ChatTurn {
   role: "user" | "model";
@@ -23,12 +23,12 @@ export function isGeminiConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
 }
 
-const DEFAULT_MODEL = "gemini-flash-latest";
+const DEFAULT_MODEL = "gemini-2.5-flash-lite";
 const FALLBACK_MODELS = [
-  "gemini-flash-latest",
+  "gemini-2.5-flash-lite",
   "gemini-flash-lite-latest",
-  "gemini-3.5-flash-lite",
-  "gemini-3-flash-preview",
+  "gemini-2.5-flash",
+  "gemini-flash-latest",
 ];
 
 function getModel(): string {
@@ -156,13 +156,13 @@ export async function askGemini(message: string, history: ChatTurn[]): Promise<s
     parts: [{ text: t.text }],
   }));
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  let lastErrorDiag: { model: string; httpStatus: number | null; errorStatus: string | null; errorCategory: string; sanitizedMessage: string } | null = null;
+  let sawTimeout = false;
 
-  try {
-    let lastErrorDiag: { model: string; httpStatus: number; errorStatus: string | null; errorCategory: string; sanitizedMessage: string } | null = null;
-
-    for (const model of candidates) {
+  for (const model of candidates) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+    try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const res = await fetch(url, {
         method: "POST",
@@ -203,22 +203,27 @@ export async function askGemini(message: string, history: ChatTurn[]): Promise<s
         throw new AiError(502, "AI_EMPTY_RESPONSE", "AI tidak dapat menjawab pertanyaan tersebut. Coba ubah pertanyaan Anda.");
       }
       return sanitizeModelOutput(text);
+    } catch (err: any) {
+      if (err instanceof AiError) throw err;
+      if (err?.name === "AbortError") {
+        sawTimeout = true;
+        console.warn(`[AI] Gemini model timed out (${GEMINI_TIMEOUT_MS}ms), trying fallback`, model);
+        continue;
+      }
+      console.error("[AI] Gemini request failed:", err?.name || "Error");
+      throw new AiError(502, "AI_UNREACHABLE", "Tidak dapat menghubungi layanan AI. Silakan coba lagi nanti.");
+    } finally {
+      clearTimeout(timer);
     }
-
-    if (lastErrorDiag) {
-      console.error("[AI] All Gemini candidate models returned 404", JSON.stringify(lastErrorDiag));
-    }
-    throw new AiError(502, "AI_UPSTREAM_ERROR", "Layanan AI sedang tidak tersedia. Silakan coba lagi nanti.");
-  } catch (err: any) {
-    if (err instanceof AiError) throw err;
-    if (err?.name === "AbortError") {
-      throw new AiError(504, "AI_TIMEOUT", "AI terlalu lama merespons. Silakan coba lagi.");
-    }
-    console.error("[AI] Gemini request failed:", err?.name || "Error");
-    throw new AiError(502, "AI_UNREACHABLE", "Tidak dapat menghubungi layanan AI. Silakan coba lagi nanti.");
-  } finally {
-    clearTimeout(timer);
   }
+
+  if (sawTimeout) {
+    throw new AiError(504, "AI_TIMEOUT", "AI terlalu lama merespons. Silakan coba lagi.");
+  }
+  if (lastErrorDiag) {
+    console.error("[AI] All Gemini candidate models unavailable", JSON.stringify(lastErrorDiag));
+  }
+  throw new AiError(502, "AI_UPSTREAM_ERROR", "Layanan AI sedang tidak tersedia. Silakan coba lagi nanti.");
 }
 
 export async function diagnoseGemini(): Promise<GeminiDiagnostic> {

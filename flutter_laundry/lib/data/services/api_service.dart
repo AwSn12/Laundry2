@@ -509,6 +509,7 @@ class ApiService {
   /// Mengembalikan {reply, source}. Melempar [DioException]; gunakan [errorMessage] untuk pesan ramah.
   static Future<Map<String, dynamic>> aiChat(String message, List<Map<String, String>> history) async {
     final opts = await _authOptions();
+    opts.receiveTimeout = const Duration(seconds: 25);
     final response = await _dio.post(
       ApiEndpoints.aiChat,
       options: opts,
